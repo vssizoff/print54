@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+node_modules
+**/node_modules
+miniapp/dist
+desktop/app/frontend/dist
+desktop/app/bin
+desktop/service/bin
+spikes
+docs
+deploy
+data
+backups
+*.log

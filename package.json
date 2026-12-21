@@ -1,0 +1,13 @@
+{
+  "name": "print54",
+  "private": true,
+  "workspaces": [
+    "shared/ui",
+    "miniapp",
+    "desktop/app/frontend"
+  ],
+  "scripts": {
+    "build:miniapp": "npm run build -w @print54/miniapp",
+    "build:desktop-ui": "npm run build -w @print54/desktop-ui"
+  }
+}

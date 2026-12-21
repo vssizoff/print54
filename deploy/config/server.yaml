@@ -1,0 +1,43 @@
+server:
+  listen_address: "0.0.0.0:8080"
+  public_base_url: "${PUBLIC_BASE_URL}"
+  allow_plain_http: ${ALLOW_PLAIN_HTTP}
+  request_timeout: "60s"
+  session_secret_env: "SESSION_SECRET"
+  miniapp_dir: "/var/lib/print-server/miniapp"
+  session_ttl_minutes: 10
+  init_data_max_age_seconds: 300
+
+telegram:
+  bot_token_env: "TELEGRAM_BOT_TOKEN"
+  api_base_url: "https://api.telegram.org"
+  file_base_url: ""
+  admin_ids: []
+  mini_app_path: "/miniapp/"
+  polling_timeout: "50s"
+
+storage:
+  type: "filesystem"
+  root: "/var/lib/print-server/files"
+  max_source_file_bytes: 20000000
+
+jobs:
+  expiration_days: 7
+  expiration_warning_hours: 24
+  history_days: 90
+  media_group_quiet_period: "2s"
+
+devices:
+  heartbeat_interval: "15s"
+  connection_lease: "45s"
+  reconnect_min: "1s"
+  reconnect_max: "60s"
+  enrollment_ttl_hours: 24
+
+database:
+  url_env: "DATABASE_URL"
+
+converter:
+  endpoint: "http://converter:8090"
+  timeout: "120s"
+  max_parallel_jobs: 2

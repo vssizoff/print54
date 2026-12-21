@@ -1,0 +1,817 @@
+openapi: 3.1.0
+info:
+  title: Print54 API
+  version: 1.0.0
+  description: |
+    REST API центрального сервера печати (Mini App и агент ПК).
+    WebSocket-уведомления описаны в `docs/WEBSOCKET.md`.
+    REST — источник истины; WebSocket несёт только подсказки о событиях.
+servers:
+  - url: /api/v1
+paths:
+  /miniapp/auth:
+    post:
+      summary: Обмен Telegram initData на короткоживущий access token
+      tags: [miniapp]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [init_data]
+              properties:
+                init_data: { type: string }
+      responses:
+        '200':
+          description: Сессия выдана
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, expires_in, user]
+                properties:
+                  access_token: { type: string }
+                  expires_in: { type: integer }
+                  user:
+                    type: object
+                    properties:
+                      telegram_id: { type: integer, format: int64 }
+                      status: { $ref: '#/components/schemas/UserStatus' }
+                      username: { type: string }
+                      first_name: { type: string }
+                      last_name: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /miniapp/printers:
+    get:
+      summary: Опубликованные принтеры (включая офлайн-ПК)
+      tags: [miniapp]
+      security: [{ MiniAppBearer: [] }]
+      responses:
+        '200':
+          description: Список принтеров
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/PublishedPrinter' }
+        '401': { $ref: '#/components/responses/Error' }
+  /miniapp/jobs:
+    get:
+      summary: Последние задания пользователя
+      tags: [miniapp]
+      security: [{ MiniAppBearer: [] }]
+      responses:
+        '200':
+          description: Список заданий
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/JobView' }
+        '401': { $ref: '#/components/responses/Error' }
+  /miniapp/jobs/{job_id}:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+    get:
+      summary: Задание с флагами редактирования
+      tags: [miniapp]
+      security: [{ MiniAppBearer: [] }]
+      responses:
+        '200':
+          description: Задание
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobView' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Удалить задание до подтверждённого получения ПК
+      tags: [miniapp]
+      security: [{ MiniAppBearer: [] }]
+      responses:
+        '200':
+          description: Удалено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean, const: true }
+        '409': { $ref: '#/components/responses/Error' }
+  /miniapp/jobs/{job_id}/preview:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+    get:
+      summary: Нормализованный PDF для предпросмотра
+      tags: [miniapp]
+      security: [{ MiniAppBearer: [] }]
+      responses:
+        '200':
+          description: PDF
+          headers:
+            X-PDF-SHA256:
+              schema: { type: string }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+  /miniapp/jobs/{job_id}/settings:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+    put:
+      summary: Сохранить настройки печати (ревизия + snapshot возможностей)
+      tags: [miniapp]
+      security: [{ MiniAppBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsRequest' }
+      responses:
+        '200':
+          description: Обновлённое задание
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobView' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /miniapp/jobs/{job_id}/confirm:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+    post:
+      summary: Подтвердить настройки и поставить задание в очередь ПК
+      tags: [miniapp]
+      security: [{ MiniAppBearer: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expected_revision: { type: integer, format: int64 }
+                idempotency_key: { type: string }
+      responses:
+        '200':
+          description: Задание в статусе queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobView' }
+        '409': { $ref: '#/components/responses/Error' }
+  /device/enroll:
+    post:
+      summary: Обмен одноразового enrollment token на pc_id и credential
+      tags: [device]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, platform]
+              properties:
+                token: { type: string }
+                platform: { type: string, enum: [linux, windows] }
+                hostname: { type: string }
+                os_release: { type: string }
+                agent_version: { type: string }
+                display_name: { type: string }
+                credential: { type: string, description: "Опционально: клиентский секрет >= 32 символов" }
+      responses:
+        '200':
+          description: ПК зарегистрирован
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pc_id: { type: string, format: uuid }
+                  credential: { type: string }
+                  server_time: { type: string, format: date-time }
+                  heartbeat_interval: { type: string }
+                  connection_lease: { type: string }
+                  lease_until: { type: string, format: date-time }
+                  sync_cursor: { type: integer, format: int64 }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+  /device/heartbeat:
+    post:
+      summary: Обновить heartbeat и lease (каждые 15 секунд)
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                agent_version: { type: string }
+                os_release: { type: string }
+                local_sync_cursor: { type: integer, format: int64 }
+                service_status: { type: string }
+                client_time: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Лиз продлён
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  server_time: { type: string, format: date-time }
+                  lease_until: { type: string, format: date-time }
+                  heartbeat_interval: { type: string }
+                  connection_lease: { type: string }
+                  flags: { type: object, additionalProperties: true }
+        '401': { $ref: '#/components/responses/Error' }
+  /device/printers/sync:
+    post:
+      summary: Синхронизировать системные принтеры и их capabilities
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [printers]
+              properties:
+                printers:
+                  type: array
+                  items: { $ref: '#/components/schemas/PrinterUpdate' }
+      responses:
+        '200':
+          description: Идентификаторы и опубликованные флаги
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  printers:
+                    type: array
+                    items: { $ref: '#/components/schemas/PrinterSyncResult' }
+        '400': { $ref: '#/components/responses/Error' }
+  /device/sync:
+    get:
+      summary: Долговечные события после cursor + все активные задания ПК
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: integer, format: int64, default: 0 }
+      responses:
+        '200':
+          description: Снимок синхронизации
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  server_time: { type: string, format: date-time }
+                  cursor: { type: integer, format: int64 }
+                  events:
+                    type: array
+                    items: { $ref: '#/components/schemas/DeviceEvent' }
+                  jobs:
+                    type: array
+                    items: { $ref: '#/components/schemas/Job' }
+  /device/jobs/{job_id}:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+    get:
+      summary: Метаданные задания, назначенного этому ПК
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      responses:
+        '200':
+          description: Задание
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Удалить задание на ПК (активные файлы удаляются сервером)
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      responses:
+        '200':
+          description: Задание
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '409': { $ref: '#/components/responses/Error' }
+  /device/jobs/{job_id}/content:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+    get:
+      summary: Скачать нормализованный PDF
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      responses:
+        '200':
+          description: PDF
+          headers:
+            X-PDF-SHA256:
+              schema: { type: string }
+            X-Job-Revision:
+              schema: { type: string }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
+  /device/jobs/{job_id}/received:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+    post:
+      summary: ACK получения после локального commit и SHA-256 проверки
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pdf_sha256, local_storage_confirmed]
+              properties:
+                idempotency_key: { type: string }
+                revision: { type: integer, format: int64 }
+                pdf_sha256: { type: string }
+                local_storage_confirmed: { type: boolean }
+      responses:
+        '200':
+          description: Задание в статусе received
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '409': { $ref: '#/components/responses/Error' }
+  /device/jobs/{job_id}/claim:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+    post:
+      summary: Атомарно передать владение настройками telegram -> pc
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expected_revision: { type: integer, format: int64 }
+                idempotency_key: { type: string }
+                base_revision: { type: integer, format: int64, description: "Для офлайн-claim из outbox" }
+                local_printer_id: { type: string }
+                local_settings: { $ref: '#/components/schemas/PrintSettings' }
+      responses:
+        '200':
+          description: Владение передано; sync_conflict очищен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '409': { $ref: '#/components/responses/Error' }
+  /device/jobs/{job_id}/settings:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+    put:
+      summary: Обновить настройки после claim
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsRequest' }
+      responses:
+        '200':
+          description: Задание
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '409': { $ref: '#/components/responses/Error' }
+  /device/jobs/{job_id}/attempts:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+    post:
+      summary: Создать новую попытку печати (только по кнопке в GUI, без авто-retry)
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                idempotency_key: { type: string }
+                printer_id: { type: string }
+      responses:
+        '201':
+          description: Попытка и задание в статусе printing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  attempt: { $ref: '#/components/schemas/PrintAttempt' }
+                  job: { $ref: '#/components/schemas/Job' }
+        '409': { $ref: '#/components/responses/Error' }
+  /device/jobs/{job_id}/attempts/{attempt_id}:
+    parameters:
+      - $ref: '#/components/parameters/JobID'
+      - name: attempt_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      summary: Обновить статус попытки и задания
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { $ref: '#/components/schemas/PrintAttemptStatus' }
+                os_job_id: { type: string, nullable: true }
+                submitted_at: { type: string, format: date-time, nullable: true }
+                finished_at: { type: string, format: date-time, nullable: true }
+                error_code: { type: string, nullable: true }
+                error_message: { type: string, nullable: true }
+                raw_status: { type: object, additionalProperties: true }
+      responses:
+        '200':
+          description: Попытка и задание
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  attempt: { $ref: '#/components/schemas/PrintAttempt' }
+                  job: { $ref: '#/components/schemas/Job' }
+  /device/events/batch:
+    post:
+      summary: Идемпотентно применить офлайн-события ПК (до 500 за запрос)
+      tags: [device]
+      security: [{ DeviceHeaders: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [events]
+              properties:
+                events:
+                  type: array
+                  maxItems: 500
+                  items: { $ref: '#/components/schemas/LocalOutboxEvent' }
+      responses:
+        '200':
+          description: Результат по каждому событию
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items: { $ref: '#/components/schemas/BatchEventResult' }
+        '400': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    MiniAppBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    DeviceHeaders:
+      type: apiKey
+      in: header
+      name: X-PC-Credential
+      description: "Также обязателен заголовок X-PC-ID."
+  parameters:
+    JobID:
+      name: job_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: "Альтернатива полю idempotency_key в теле."
+      schema: { type: string }
+  responses:
+    Error:
+      description: Единичная ошибка API
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details, request_id]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+            request_id: { type: string }
+    UserStatus:
+      type: string
+      enum: [pending, approved, blocked]
+    JobStatus:
+      type: string
+      enum: [awaiting_configuration, queued, received, printing, failed, completed, cancelled, deleted_on_pc, expired]
+    SettingsOwner:
+      type: string
+      enum: [telegram, pc]
+    PrintAttemptStatus:
+      type: string
+      enum: [starting, submitted, processing, completed, failed, cancelled, unknown]
+    PageRange:
+      type: object
+      required: [from, to]
+      properties:
+        from: { type: integer, minimum: 1 }
+        to: { type: integer, minimum: 1 }
+    PagesSpec:
+      type: object
+      required: [mode, ranges]
+      properties:
+        mode: { type: string, enum: [all, ranges] }
+        ranges:
+          type: array
+          items: { $ref: '#/components/schemas/PageRange' }
+    PrintSettings:
+      type: object
+      required: [copies, pages, orientation, duplex, color_mode, media_size_id, scaling, n_up, page_parity, reverse_order, collate, vendor_options]
+      properties:
+        copies: { type: integer }
+        pages: { $ref: '#/components/schemas/PagesSpec' }
+        orientation: { type: string, enum: [auto, portrait, landscape] }
+        duplex: { type: string, enum: [one-sided, two-sided-long-edge, two-sided-short-edge] }
+        color_mode: { type: string, enum: [monochrome, color] }
+        media_size_id: { type: string }
+        scaling: { type: string, enum: [actual, fit] }
+        quality_id: { type: [string, 'null'] }
+        input_tray_id: { type: [string, 'null'] }
+        n_up: { type: integer }
+        page_parity: { type: string, enum: [all, odd, even] }
+        reverse_order: { type: boolean }
+        collate: { type: boolean }
+        vendor_options: { type: object, additionalProperties: true }
+    OptionValue:
+      type: object
+      required: [id, label]
+      properties:
+        id: { type: string }
+        label: { type: string }
+    MediaSize:
+      type: object
+      required: [id, label]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        width_um: { type: integer }
+        height_um: { type: integer }
+    VendorOptionSchema:
+      type: object
+      required: [id, label, type, default, advanced, available, editable]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        type: { type: string, enum: [boolean, enum, integer, number, string] }
+        values:
+          type: array
+          items: { $ref: '#/components/schemas/OptionValue' }
+        min: { type: number }
+        max: { type: number }
+        default: {}
+        advanced: { type: boolean }
+        available: { type: boolean }
+        editable: { type: boolean }
+        group: { type: string }
+    StandardCapabilities:
+      type: object
+      required: [media_sizes, duplex_modes, color_modes, qualities, input_trays, max_copies, n_up_values]
+      properties:
+        media_sizes:
+          type: array
+          items: { $ref: '#/components/schemas/MediaSize' }
+        duplex_modes:
+          type: array
+          items: { type: string }
+        color_modes:
+          type: array
+          items: { type: string }
+        qualities:
+          type: array
+          items: { $ref: '#/components/schemas/OptionValue' }
+        input_trays:
+          type: array
+          items: { $ref: '#/components/schemas/OptionValue' }
+        orientations:
+          type: array
+          items: { type: string }
+        scalings:
+          type: array
+          items: { type: string }
+        max_copies: { type: integer }
+        n_up_values:
+          type: array
+          items: { type: integer }
+    CapabilityDefaults:
+      type: object
+      properties:
+        copies: { type: integer }
+        orientation: { type: string }
+        duplex: { type: string }
+        color_mode: { type: string }
+        media_size_id: { type: string }
+        scaling: { type: string }
+        quality_id: { type: [string, 'null'] }
+        input_tray_id: { type: [string, 'null'] }
+        n_up: { type: integer }
+        collate: { type: boolean }
+        vendor_options: { type: object, additionalProperties: true }
+    PrinterCapabilities:
+      type: object
+      required: [schema_version, adapter, capability_hash, defaults, standard, vendor_options]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        adapter: { type: string }
+        capability_hash: { type: string }
+        defaults: { $ref: '#/components/schemas/CapabilityDefaults' }
+        standard: { $ref: '#/components/schemas/StandardCapabilities' }
+        vendor_options:
+          type: array
+          items: { $ref: '#/components/schemas/VendorOptionSchema' }
+    PrinterUpdate:
+      type: object
+      required: [os_printer_key, system_name, published, installed, capabilities]
+      properties:
+        os_printer_key: { type: string }
+        system_name: { type: string }
+        display_name: { type: string }
+        published: { type: boolean }
+        installed: { type: boolean }
+        os_state: { type: string }
+        capabilities: { $ref: '#/components/schemas/PrinterCapabilities' }
+    PrinterSyncResult:
+      type: object
+      properties:
+        os_printer_key: { type: string }
+        printer_id: { type: string, format: uuid }
+        published: { type: boolean }
+        installed: { type: boolean }
+        capabilities_hash: { type: string }
+    PublishedPrinter:
+      type: object
+      properties:
+        printer_id: { type: string, format: uuid }
+        printer_name: { type: string }
+        system_name: { type: string }
+        pc_id: { type: string, format: uuid }
+        pc_name: { type: string }
+        pc_status: { type: string, enum: [online, offline, revoked, unknown] }
+        printer_status: { type: string, enum: [ready, busy, offline, stopped, error, unknown] }
+        capabilities_hash: { type: string }
+        capabilities: { $ref: '#/components/schemas/PrinterCapabilities' }
+        last_seen_at: { type: string, format: date-time }
+    Job:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_telegram_id: { type: integer, format: int64 }
+        pc_id: { type: [string, 'null'], format: uuid }
+        printer_id: { type: [string, 'null'], format: uuid }
+        source_filename: { type: string }
+        source_mime: { type: string }
+        source_size: { type: integer, format: int64 }
+        source_sha256: { type: string }
+        source_storage_key: { type: [string, 'null'] }
+        pdf_sha256: { type: string }
+        pdf_storage_key: { type: [string, 'null'] }
+        page_count: { type: integer }
+        settings: { $ref: '#/components/schemas/PrintSettings' }
+        settings_schema_version: { type: integer }
+        capabilities_hash: { type: string }
+        revision: { type: integer, format: int64 }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        settings_owner: { $ref: '#/components/schemas/SettingsOwner' }
+        pc_received_at: { type: [string, 'null'], format: date-time }
+        pc_claimed_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        expiry_warning_sent_at: { type: [string, 'null'], format: date-time }
+        completed_at: { type: [string, 'null'], format: date-time }
+        deleted_at: { type: [string, 'null'], format: date-time }
+        sync_conflict: { type: boolean }
+        telegram_chat_id: { type: [integer, 'null'], format: int64 }
+        telegram_message_id: { type: [integer, 'null'], format: int64 }
+    JobView:
+      type: object
+      required: [job, status, revision, settings_owner, settings, editable]
+      properties:
+        job: { $ref: '#/components/schemas/Job' }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        revision: { type: integer, format: int64 }
+        settings_owner: { $ref: '#/components/schemas/SettingsOwner' }
+        settings: { $ref: '#/components/schemas/PrintSettings' }
+        editable: { type: boolean }
+        edit_block_reason: { type: string }
+        printer: { type: object, additionalProperties: true }
+    SettingsRequest:
+      type: object
+      required: [expected_revision, printer_id, capabilities_hash, settings]
+      properties:
+        expected_revision: { type: integer, format: int64 }
+        printer_id: { type: string, format: uuid }
+        capabilities_hash: { type: string }
+        settings: { $ref: '#/components/schemas/PrintSettings' }
+    PrintAttempt:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        job_id: { type: string, format: uuid }
+        attempt_no: { type: integer }
+        pc_id: { type: string, format: uuid }
+        printer_id: { type: string, format: uuid }
+        settings_snapshot: { $ref: '#/components/schemas/PrintSettings' }
+        status: { $ref: '#/components/schemas/PrintAttemptStatus' }
+        os_job_id: { type: [string, 'null'] }
+        started_at: { type: string, format: date-time }
+        submitted_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        error_code: { type: [string, 'null'] }
+        error_message: { type: [string, 'null'] }
+        raw_status: { type: object, additionalProperties: true }
+    DeviceEvent:
+      type: object
+      properties:
+        cursor: { type: integer, format: int64 }
+        pc_id: { type: string, format: uuid }
+        event_type:
+          type: string
+          enum: [job.available, job.updated, job.deleted, job.expired, printer.refresh, pc.revoked]
+        job_id: { type: string, format: uuid }
+        payload: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+    LocalOutboxEvent:
+      type: object
+      required: [event_id, job_id, event_type, occurred_at, revision]
+      properties:
+        event_id: { type: string }
+        idempotency_key: { type: string }
+        job_id: { type: string, format: uuid }
+        event_type:
+          type: string
+          enum: [claim, settings_changed, received, attempt_started, attempt_status, delete, expired]
+        occurred_at: { type: string, format: date-time }
+        revision: { type: integer, format: int64 }
+        base_revision: { type: integer, format: int64 }
+        payload: { type: object, additionalProperties: true }
+    BatchEventResult:
+      type: object
+      properties:
+        event_id: { type: string }
+        status: { type: string, enum: [accepted, duplicate_accepted, duplicate_conflict, conflict, error] }
+        code: { type: string }
+        message: { type: string }
+        job: { $ref: '#/components/schemas/Job' }
+        conflict:
+          type: object
+          properties:
+            base_revision: { type: integer, format: int64 }
+            server_revision: { type: integer, format: int64 }
+            server_settings: { $ref: '#/components/schemas/PrintSettings' }
+            local_settings: { $ref: '#/components/schemas/PrintSettings' }
+            server_printer_id: { type: string, format: uuid }
+            local_printer_id: { type: string }
+            server_owner: { $ref: '#/components/schemas/SettingsOwner' }
+        attempt_id: { type: string, format: uuid }

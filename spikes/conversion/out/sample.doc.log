@@ -1,0 +1,6 @@
+pci id for fd 17: 10de:1c02, driver (null)
+pci id for fd 17: 10de:1c02, driver (null)
+pci id for fd 11: 10de:1c02, driver (null)
+pci id for fd 11: 10de:1c02, driver (null)
+convert /home/sizoff/programming/print54/spikes/conversion/samples/sample.doc as a Writer document -> /home/sizoff/programming/print54/spikes/conversion/out/doc/sample.pdf using filter : writer_pdf_Export
+sample.doc rc=0 ms=2141

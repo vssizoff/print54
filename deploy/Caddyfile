@@ -1,0 +1,10 @@
+{
+	email {$ACME_EMAIL:admin@example.org}
+}
+
+{$PUBLIC_DOMAIN} {
+	encode zstd gzip
+
+	# REST API, Mini App static assets, WebSocket (/api/v1/device/ws) and health.
+	reverse_proxy server:8080
+}

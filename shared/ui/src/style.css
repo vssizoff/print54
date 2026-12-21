@@ -1,0 +1,10 @@
+/*
+ * Shared styles for @print54/ui.
+ * Component-specific styles live inside PrintSettingsForm.vue and PdfPreview.vue.
+ * Consumers may import this file for a minimal neutral base.
+ */
+.ps-form,
+.pdf-preview {
+  color: inherit;
+  font: inherit;
+}

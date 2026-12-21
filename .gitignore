@@ -1,0 +1,18 @@
+# Dependencies / builds
+node_modules/
+dist/
+bin/
+
+# Local deployment state and secrets
+.env
+deploy/.env
+deploy/data/
+deploy/backups/
+data/
+backups/
+
+# Local test data
+*.db
+*.sqlite
+*.sock
+coverage.out
