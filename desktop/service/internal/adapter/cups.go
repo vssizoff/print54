@@ -367,6 +367,20 @@ var (
 		"na_legal_8.5x14in":        "Legal",
 		"na_executive_7.25x10.5in": "Executive",
 		"B5":                       "B5", "A4": "A4", "A5": "A5", "A6": "A6", "Letter": "Letter", "Legal": "Legal", "Executive": "Executive",
+		// PPD-only media choices (typically borderless Brother variants) that
+		// CUPS does not expose through IPP media-supported.
+		"BrA4_B":        "A4 (borderless)",
+		"BrLetter_B":    "Letter (borderless)",
+		"BrA6_B":        "A6 (borderless)",
+		"BrPostC4x6_B":  "4×6″ (borderless)",
+		"BrPostC4x6_S":  "4×6″",
+		"BrIndexC5x8_B": "5×8″ (borderless)",
+		"BrIndexC5x8_S": "5×8″",
+		"BrPhotoL_B":    "3.5×5″ (borderless)",
+		"BrPhotoL_S":    "3.5×5″",
+		"BrPhoto2L_B":   "5×7″ (borderless)",
+		"BrPhoto2L_S":   "5×7″",
+		"BrHagaki_B":    "Hagaki (borderless)",
 	}
 	mediaSizeUM = map[string][2]int{
 		"iso_a4_210x297mm":   {210000, 297000},
@@ -376,6 +390,36 @@ var (
 		"na_legal_8.5x14in":  {215900, 355600},
 		"A4":                 {210000, 297000}, "A5": {148000, 210000}, "A6": {105000, 148000},
 		"Letter": {215900, 279400}, "Legal": {215900, 355600},
+		"BrA4_B":        {210000, 297000},
+		"BrLetter_B":    {215900, 279400},
+		"BrA6_B":        {105000, 148000},
+		"BrPostC4x6_B":  {101600, 152400},
+		"BrPostC4x6_S":  {101600, 152400},
+		"BrIndexC5x8_B": {127000, 203200},
+		"BrIndexC5x8_S": {127000, 203200},
+		"BrPhotoL_B":    {88900, 127000},
+		"BrPhotoL_S":    {88900, 127000},
+		"BrPhoto2L_B":   {127000, 177800},
+		"BrPhoto2L_S":   {127000, 177800},
+		"BrHagaki_B":    {100000, 148000},
+	}
+	// ppdExtraMedia lists PPD PageSize choices that are not represented in
+	// IPP media-supported (CUPS leaves empty keyword slots for them on some
+	// Brother queues, e.g. BrA4_B = "A4 (borderless)"). They are appended to
+	// media_sizes so the user can pick them; Submit passes them as PageSize=.
+	ppdExtraMedia = map[string]bool{
+		"BrA4_B":        true,
+		"BrLetter_B":    true,
+		"BrA6_B":        true,
+		"BrPostC4x6_B":  true,
+		"BrPostC4x6_S":  true,
+		"BrIndexC5x8_B": true,
+		"BrIndexC5x8_S": true,
+		"BrPhotoL_B":    true,
+		"BrPhotoL_S":    true,
+		"BrPhoto2L_B":   true,
+		"BrPhoto2L_S":   true,
+		"BrHagaki_B":    true,
 	}
 	qualityLabels  = map[string]string{"draft": "Черновик", "normal": "Обычное", "high": "Высокое"}
 	qualityFromIPP = map[int]string{3: "draft", 4: "normal", 5: "high"}
@@ -387,6 +431,53 @@ func mediaLabel(id string) string {
 		return l
 	}
 	return id
+}
+
+// appendPPDMedia adds PPD PageSize choices (most importantly borderless
+// variants such as BrA4_B) that CUPS omits from IPP media-supported.
+func appendPPDMedia(media []contracts.MediaSize, ppdOpts []ppdOption) []contracts.MediaSize {
+	ps, ok := findPPDOption(ppdOpts, "PageSize")
+	if !ok {
+		return media
+	}
+	seen := make(map[string]bool, len(media))
+	for _, m := range media {
+		seen[m.ID] = true
+	}
+	for _, id := range ps.Values {
+		if !ppdExtraMedia[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		m := contracts.MediaSize{ID: id, Label: mediaLabel(id)}
+		if dim, ok := mediaSizeUM[id]; ok {
+			m.WidthUM, m.HeightUM = dim[0], dim[1]
+		}
+		media = append(media, m)
+	}
+	return media
+}
+
+func isPPDPageSize(ppdOpts []ppdOption, id string) bool {
+	ps, ok := findPPDOption(ppdOpts, "PageSize")
+	if !ok {
+		return false
+	}
+	for _, v := range ps.Values {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
+// mediaArgsFor selects the CUPS option name: PPD PageSize choices (including
+// borderless Br*_B) must be passed as PageSize=ID; IPP media keywords as media=.
+func mediaArgsFor(mediaID string, ppdOpts []ppdOption) []string {
+	if isPPDPageSize(ppdOpts, mediaID) {
+		return []string{"-o", "PageSize=" + mediaID}
+	}
+	return []string{"-o", "media=" + mediaID}
 }
 
 type ppdOption struct {
@@ -543,6 +634,9 @@ func (a *CUPSAdapter) GetCapabilities(ctx context.Context, systemName string) (c
 	if len(media) == 0 {
 		media = []contracts.MediaSize{{ID: "iso_a4_210x297mm", Label: "A4", WidthUM: 210000, HeightUM: 297000}}
 	}
+	// CUPS omits PPD-only choices (e.g. BrA4_B "A4 (borderless)") from IPP
+	// media-supported, so merge them from lpoptions PageSize.
+	media = appendPPDMedia(media, ppdOpts)
 	mediaDefault := attrFirstString(attrs, "media-default")
 	if mediaDefault == "" {
 		if ps, ok := findPPDOption(ppdOpts, "PageSize"); ok {
@@ -847,7 +941,9 @@ func (a *CUPSAdapter) Submit(ctx context.Context, sub Submission) (string, error
 	}
 	defer cleanup()
 
-	args := []string{"-d", sub.PrinterSystemName, "-t", safeTitle(sub.Title), "-n", strconv.Itoa(validated.Copies), "-o", "media=" + validated.MediaSizeID}
+	ppdOpts := a.lpoptions(ctx, sub.PrinterSystemName)
+	args := []string{"-d", sub.PrinterSystemName, "-t", safeTitle(sub.Title), "-n", strconv.Itoa(validated.Copies)}
+	args = append(args, mediaArgsFor(validated.MediaSizeID, ppdOpts)...)
 	if validated.Duplex != "" {
 		args = append(args, "-o", "sides="+validated.Duplex)
 	}

@@ -55,6 +55,10 @@
 - состояние очереди/принтера, отправка и отмена задания через IPP/lp;
 - vendor options читаются через `lpoptions -p NAME -l` (без shell, с `LC_ALL=C`),
   стандартные возможности и media sizes — из IPP-атрибутов очереди;
+- PPD-only варианты `PageSize`, которые CUPS не отдаёт в IPP `media-supported`
+  (например, `BrA4_B` = «A4 (borderless)» у Brother), добавляются в
+  `media_sizes` из `lpoptions` и передаются в `lp` как `-o PageSize=<id>`;
+  стандартные IPP media по-прежнему передаются как `-o media=<id>`;
 - `lp -d NAME -o ...` запускается через `exec.CommandContext` с массивом
   аргументов; из вывода извлекается spooler job ID;
 - `preparePDF` применяет диапазоны страниц, чётность и обратный порядок через
@@ -65,8 +69,8 @@
 
 - `TestCUPSLocalQueries` (read-only): очередь найдена, состояние `ready`,
   capabilities собраны и запечатаны hash, defaults проходят
-  `contracts.ValidateSettings`; в логе теста — 26 media sizes и 18 vendor
-  options.
+  `contracts.ValidateSettings`; в логе теста — 38 media sizes (включая
+  PPD-вариант `BrA4_B` «A4 (borderless)») и 18 vendor options.
 - `TestParseLPOptions` — парсер вывода `lpoptions` с кириллицей и значениями
   в кавычках.
 
