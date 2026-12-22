@@ -8,7 +8,7 @@
 # или отключить загрузку через -NoDownloadWebView2.
 [CmdletBinding()]
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "0.0.0",
     [string]$WebView2Bootstrapper = "",
     [switch]$SkipDeps,
     [switch]$NoDownloadWebView2
