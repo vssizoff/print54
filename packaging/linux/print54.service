@@ -1,0 +1,27 @@
+[Unit]
+Description=Print54 local print service
+Documentation=https://github.com/vssizoff/print54
+After=network-online.target cups.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=print54
+Group=print54
+SupplementaryGroups=lp
+Environment=HOME=/var/lib/print54
+Environment=PRINT54_DATA_DIR=/var/lib/print54
+Environment=PRINT54_SOCKET=/run/print54/printservice.sock
+Environment=PRINT54_SOCKET_MODE=0666
+RuntimeDirectory=print54
+RuntimeDirectoryMode=0755
+StateDirectory=print54
+StateDirectoryMode=0700
+ExecStart=/usr/bin/printservice run
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

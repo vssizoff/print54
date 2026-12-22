@@ -8,12 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -32,12 +30,10 @@ func main() {
 	switch os.Args[1] {
 	case "run", "service":
 		runService()
-	case "enroll":
-		runEnroll(os.Args[2:])
 	case "status":
 		runStatus()
 	case "-h", "--help", "help":
-		fmt.Fprintln(os.Stderr, "printservice [run|enroll --server URL --token TOKEN [--name NAME]|status]")
+		fmt.Fprintln(os.Stderr, "printservice [run|status]")
 	default:
 		runService()
 	}
@@ -49,67 +45,51 @@ func newLogger() *slog.Logger {
 }
 
 func runService() {
+	if maybeRunAsWindowsService() {
+		return
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if !runServiceContext(ctx) {
+		os.Exit(1)
+	}
+}
+
+// runServiceContext runs the Print Service until ctx is cancelled or the local
+// IPC listener fails. It returns false on startup/runtime failure.
+func runServiceContext(ctx context.Context) bool {
 	log := newLogger()
 	paths := config.DefaultPaths()
 	eng, err := queue.New(paths, adapter.NewPlatform(), log)
 	if err != nil {
 		log.Error("failed to initialize print service", "error", err)
-		os.Exit(1)
+		return false
 	}
 	defer eng.Close()
 
 	srv, err := ipc.NewServer(eng, paths.SocketPath, log)
 	if err != nil {
 		log.Error("failed to create local IPC listener", "error", err)
-		os.Exit(1)
+		return false
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	eng.Start(ctx)
 	log.Info("print service started", "socket", paths.SocketPath, "data_dir", paths.DataDir, "adapter", eng.Adapter().Name())
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ctx) }()
+	ok := true
 	select {
 	case <-ctx.Done():
 		log.Info("shutting down print service")
 	case err := <-serveErr:
 		if err != nil {
 			log.Error("ipc server stopped with error", "error", err)
+			ok = false
 		}
-		stop()
 	}
 	srv.Close()
-}
-
-func runEnroll(args []string) {
-	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
-	server := fs.String("server", "", "server base URL (http:// or https://)")
-	token := fs.String("token", "", "one-time PC registration token")
-	name := fs.String("name", "", "display name for this PC")
-	_ = fs.Parse(args)
-	if strings.TrimSpace(*server) == "" || strings.TrimSpace(*token) == "" {
-		fmt.Fprintln(os.Stderr, "использование: printservice enroll --server URL --token TOKEN [--name NAME]")
-		os.Exit(2)
-	}
-	paths := config.DefaultPaths()
-	log := newLogger()
-	eng, err := queue.New(paths, adapter.NewPlatform(), log)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ошибка инициализации:", err)
-		os.Exit(1)
-	}
-	defer eng.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	st, err := eng.Enroll(ctx, *server, *token, *name)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "регистрация не выполнена:", err)
-		os.Exit(1)
-	}
-	b, _ := json.MarshalIndent(st, "", "  ")
-	fmt.Println(string(b))
+	return ok
 }
 
 func runStatus() {

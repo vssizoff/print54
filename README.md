@@ -78,43 +78,128 @@ Volumes `pgdata`, `files`, `caddy_data`, `caddy_config` сохраняются �
 
 ПК печати настраивается отдельно от серверного Compose.
 
+**Регистрация ПК выполняется через desktop GUI.** В Telegram-боте получите
+одноразовый токен командой `/token`, откройте Print54, укажите адрес сервера
+(например `https://print54.inf54.ru`), токен и при желании имя ПК, затем
+нажмите «Зарегистрировать ПК». Отдельной CLI-команды регистрации нет.
+
+### Linux: .deb, .rpm, PKGBUILD (.pkg.tar.zst)
+
+Для сборки нужны Go, Node.js/npm, gcc, pkg-config, GTK4 + WebKitGTK 6.0, а
+также `dpkg-deb`, `rpmbuild` и/или `makepkg` (пакет `base-devel`).
+
 ```bash
-# 1. Собрать Print Service
-cd desktop/service
-go build -o bin/printservice ./cmd/printservice
+# Собрать все три пакета (или выбрать: --deb, --rpm, --arch)
+./scripts/build-packages.sh
 
-# 2. Получить в боте одноразовый токен (/token) и зарегистрировать ПК
-./bin/printservice enroll --server https://print.example.org --token <TOKEN> --name "Кабинет 101"
-
-# 3. Запустить службу (локальный IPC, без TCP-портов)
-./bin/printservice run
-# статус через IPC:
-./bin/printservice status
+# Например, только .deb или с другой версией
+./scripts/build-packages.sh --deb
+VERSION=0.1.0 ./scripts/build-packages.sh
 ```
 
-Данные и конфигурация по умолчанию: `~/.local/share/print54/` (или
-`$XDG_DATA_HOME/print54`, переопределяется `PRINT54_DATA_DIR`), IPC сокет —
-`/run/print54/printservice.sock`, иначе `$XDG_RUNTIME_DIR/print54/printservice.sock`
-(переопределяется `PRINT54_SOCKET`). Credential хранится в `agent.json` с
-правами `0600` и не передаётся в GUI.
+Готовые файлы появляются в `dist/`:
 
-Desktop GUI (Wails 3):
+- `dist/print54_0.1.0-1_amd64.deb` — Debian/Ubuntu;
+- `dist/print54-0.1.0-1.x86_64.rpm` — Fedora/RHEL;
+- `dist/print54-0.1.0-1-x86_64.pkg.tar.zst` — Arch/CachyOS (собран из
+  `PKGBUILD` через `makepkg`).
+
+GUI динамически линкуется с GTK4/WebKitGTK и glibc, поэтому `.deb`/`.rpm` для
+другого дистрибутива лучше пересобрать на самом старом поддерживаемом релизе
+целевой системы (или в её контейнере); Print Service при этом собирается
+статически, а Arch-пакет рассчитан на Arch/CachyOS.
+
+Установка:
 
 ```bash
-# Сборка frontend и приложения
+# Debian/Ubuntu
+sudo apt install ./dist/print54_0.1.0-1_amd64.deb
+
+# Fedora
+sudo dnf install ./dist/print54-0.1.0-1.x86_64.rpm
+
+# Arch/CachyOS
+sudo pacman -U ./dist/print54-0.1.0-1-x86_64.pkg.tar.zst
+```
+
+Пакет устанавливает `/usr/bin/printservice`, `/usr/bin/print54-desktop`,
+systemd unit `print54.service` (системный пользователь `print54`, данные в
+`/var/lib/print54`, IPC-сокет `/run/print54/printservice.sock`), ярлык в меню,
+иконку и автозапуск GUI через `/etc/xdg/autostart/print54-desktop.desktop`.
+После установки служба включена и запущена; GUI можно открыть из меню или он
+стартует при входе в графический сеанс. Данные и credential службы не
+передаются в GUI; `agent.json` хранится с правами `0600`.
+
+### Windows 10/11: NSIS-установщик
+
+Сборка выполняется на Windows x64 в PowerShell. Нужны Go 1.27+, Node.js/npm и
+NSIS 3 (`winget install NSIS.NSIS`). WebView2 Evergreen Bootstrapper по
+умолчанию скачивается в `dist\cache` и встраивается в установщик; можно задать
+локальный файл (`-WebView2Bootstrapper <path>`) или отключить загрузку
+(`-NoDownloadWebView2`) — тогда установщик проверит WebView2 и предложит
+скачать его при установке.
+
+```powershell
+# если запуск .ps1 разрешён:
+.\scripts\build-windows.ps1
+
+# или через обёртку, которая обходит ExecutionPolicy:
+.\scripts\build-windows.cmd
+
+# пример с явной версией:
+.\scripts\build-windows.ps1 -Version 0.1.0
+```
+
+Результат — `dist\windows\Print54-Setup-0.1.0.exe`. Установщик:
+
+- устанавливает `printservice.exe` и `print54-desktop.exe` в
+  `%ProgramFiles%\Print54`;
+- регистрирует и запускает службу Windows `Print54Service` с автозапуском и
+  перезапуском при сбоях;
+- создаёт ярлыки на рабочем столе и в меню «Пуск», добавляет GUI в автозапуск
+  при входе пользователя;
+- проверяет наличие WebView2 Runtime и при необходимости устанавливает его;
+- создаёт `%ProgramData%\Print54` с ACL только для SYSTEM и Administrators.
+
+Удаление — через «Приложения и возможности» или `Uninstall.exe`; при удалении
+можно сохранить или удалить локальные данные. Регистрация ПК после установки
+выполняется в GUI.
+
+### Ручная сборка и запуск без пакета
+
+```bash
+# Быстрая сборка Print Service и Desktop GUI одной командой
+./scripts/build-desktop.sh
+
+# Ручная сборка (эквивалентно)
 npm install
 npm run build:desktop-ui
-cd desktop/app
+cd desktop/service && CGO_ENABLED=0 go build -o bin/printservice ./cmd/printservice
+cd ../app
 /tmp/bin/wails3 generate bindings -ts -clean=true   # при изменении методов PrintUIService
 go build -o bin/print54-desktop .
 ./bin/print54-desktop
 ```
 
-Перед запуском GUI должен работать локальный `printservice` с тем же
-`PRINT54_SOCKET`. Принтеры видны в GUI после локального refresh; по умолчанию
-они не опубликованы, публикация и локальное переименование выполняются только
-в GUI. Принтеры не ищутся по сети и не создаются автоматически. Печать
-запускается только кнопкой «Напечатать»; при ошибке требуется ручной повтор.
+Для ручного запуска:
+
+```bash
+# терминал 1: локальная служба (IPC, без TCP-портов)
+cd desktop/service && ./bin/printservice run
+
+# терминал 2: GUI; регистрация ПК выполняется в открывшемся окне
+cd desktop/app && ./bin/print54-desktop
+```
+
+Данные и конфигурация по умолчанию вне пакета: `~/.local/share/print54/` (или
+`$XDG_DATA_HOME/print54`, переопределяется `PRINT54_DATA_DIR`), IPC-сокет —
+`/run/print54/printservice.sock`, иначе `$XDG_RUNTIME_DIR/print54/printservice.sock`
+(переопределяется `PRINT54_SOCKET`). Перед запуском GUI должен работать
+локальный `printservice` с тем же `PRINT54_SOCKET`. Принтеры видны в GUI после
+локального refresh; по умолчанию они не опубликованы, публикация и локальное
+переименование выполняются только в GUI. Принтеры не ищутся по сети и не
+создаются автоматически. Печать запускается только кнопкой «Напечатать»; при
+ошибке требуется ручной повтор.
 
 ## Команды сборки и тестов
 
@@ -188,9 +273,11 @@ podman volume export print54_files -o backups/files-$(date +%F).tar
   запускались.
 - **TLS/домен**: Caddyfile готов для публичного домена и ACME, но реальный
   сертификат Let's Encrypt в этом окружении не выпускался.
-- **Установщики и автозапуск**: `.deb`/`.rpm`/PKGBUILD, Windows `.exe`/`.msi`,
-  systemd unit/Windows Service install scripts и автозапуск GUI при входе не
-  реализованы; сервис и GUI запускаются командами выше.
+- **Установщики и автозапуск**: скрипты сборки `.deb`/`.rpm`/PKGBUILD и
+  NSIS-установщика добавлены; `.deb`, `.rpm` и `.pkg.tar.zst` собраны на
+  CachyOS. Реальная установка пакетов на чистом Debian/Ubuntu/Fedora и
+  сборка/установка NSIS на Windows в этом окружении не проверялись; Windows
+  Service, автозапуск и установщик нужно проверить на Windows 10/11.
 - **CI** для Go/TS/OS-матрицы не настроен.
 - **Advanced/vendor options** доступны только если адаптер реально прочитал их
   из драйвера (`lpoptions`/IPP); N-up применяется только при поддержке очереди.

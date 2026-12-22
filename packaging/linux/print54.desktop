@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Print54
+Comment=Print54 — рабочее место печати на ПК
+Exec=/usr/bin/print54-desktop
+Icon=print54
+Terminal=false
+Categories=Office;Printing;

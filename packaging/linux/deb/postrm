@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+fi
+
+if [ "$1" = "purge" ]; then
+  rm -rf /var/lib/print54 /run/print54
+  if getent passwd print54 >/dev/null; then
+    userdel print54 >/dev/null 2>&1 || true
+  fi
+  if getent group print54 >/dev/null; then
+    groupdel print54 >/dev/null 2>&1 || true
+  fi
+fi
+exit 0

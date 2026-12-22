@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#1a365d"/>
+  <!-- paper input -->
+  <rect x="154" y="92" width="204" height="124" rx="18" fill="#ffffff"/>
+  <rect x="184" y="124" width="144" height="14" rx="7" fill="#a7c0dd"/>
+  <rect x="184" y="154" width="112" height="14" rx="7" fill="#a7c0dd"/>
+  <!-- printer body -->
+  <rect x="92" y="188" width="328" height="164" rx="30" fill="#edf2f7"/>
+  <rect x="112" y="212" width="288" height="72" rx="16" fill="#2b6cb0"/>
+  <circle cx="360" cy="248" r="12" fill="#63b3ed"/>
+  <rect x="136" y="248" width="120" height="12" rx="6" fill="#bee3f8"/>
+  <!-- printed page -->
+  <rect x="154" y="290" width="204" height="136" rx="16" fill="#ffffff"/>
+  <rect x="184" y="324" width="144" height="14" rx="7" fill="#cbd5e0"/>
+  <rect x="184" y="354" width="104" height="14" rx="7" fill="#cbd5e0"/>
+  <rect x="184" y="384" width="128" height="14" rx="7" fill="#cbd5e0"/>
+</svg>

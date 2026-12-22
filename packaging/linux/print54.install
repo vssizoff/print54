@@ -1,0 +1,25 @@
+post_install() {
+  getent group print54 >/dev/null || groupadd --system print54
+  getent passwd print54 >/dev/null || useradd --system --gid print54 --home-dir /var/lib/print54 --no-create-home --shell /usr/sbin/nologin print54
+  install -d -o print54 -g print54 -m 0700 /var/lib/print54
+  systemctl daemon-reload || true
+  systemctl enable print54.service >/dev/null 2>&1 || true
+  systemctl restart print54.service || true
+}
+
+post_upgrade() {
+  getent group print54 >/dev/null || groupadd --system print54
+  getent passwd print54 >/dev/null || useradd --system --gid print54 --home-dir /var/lib/print54 --no-create-home --shell /usr/sbin/nologin print54
+  install -d -o print54 -g print54 -m 0700 /var/lib/print54
+  systemctl daemon-reload || true
+  systemctl enable print54.service >/dev/null 2>&1 || true
+  systemctl restart print54.service || true
+}
+
+pre_remove() {
+  systemctl disable --now print54.service >/dev/null 2>&1 || true
+}
+
+post_remove() {
+  systemctl daemon-reload || true
+}

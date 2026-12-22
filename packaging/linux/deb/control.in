@@ -1,0 +1,12 @@
+Package: print54
+Version: @VERSION@-1
+Section: office
+Priority: optional
+Architecture: @ARCH@
+Maintainer: Print54 <noreply@print54.local>
+Installed-Size: @INSTALLED_SIZE@
+Depends: cups-client, ca-certificates, systemd, libgtk-4-1 | libgtk-4-1t64, libwebkitgtk-6.0-4
+Description: Print54 local print service and operator desktop GUI
+ Print54 connects a print workstation to the Print54 server and provides a
+ local queue, CUPS integration and a Wails desktop GUI. PC registration is
+ done through the desktop UI.

@@ -1,0 +1,16 @@
+pkgname=print54
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc="Print54 local print service and operator desktop GUI"
+arch=('@ARCH@')
+url="https://github.com/vssizoff/print54"
+license=('unknown')
+depends=('cups' 'ca-certificates' 'systemd' 'gtk4' 'webkitgtk-6.0')
+source=('rootfs.tar')
+sha256sums=('SKIP')
+options=('!strip' '!debug')
+install=print54.install
+
+package() {
+  cp -a "$srcdir/usr" "$srcdir/etc" "$pkgdir/"
+}

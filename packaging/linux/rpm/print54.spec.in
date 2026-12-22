@@ -1,0 +1,67 @@
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+
+Name:           print54
+Version:        @VERSION@
+Release:        1
+Summary:        Print54 local print service and operator desktop GUI
+License:        Unspecified
+URL:            https://github.com/vssizoff/print54
+Source0:        %{name}-%{version}.tar.gz
+AutoReqProv:    no
+
+Requires:       cups
+Requires:       ca-certificates
+Requires:       systemd
+Requires:       gtk4
+Requires:       webkitgtk6.0
+
+%description
+Print54 connects a print workstation to the Print54 server and provides a
+local queue, CUPS integration and a Wails desktop GUI. PC registration is
+done through the desktop UI.
+
+%prep
+%setup -q -n %{name}-%{version}
+
+%build
+
+%install
+install -d %{buildroot}
+cp -a usr %{buildroot}/
+cp -a etc %{buildroot}/
+
+%pre
+getent group print54 >/dev/null || groupadd --system print54
+getent passwd print54 >/dev/null || useradd --system --gid print54 --home-dir /var/lib/print54 --no-create-home --shell /usr/sbin/nologin print54
+install -d -o print54 -g print54 -m 0700 /var/lib/print54
+exit 0
+
+%post
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || :
+  systemctl enable print54.service >/dev/null 2>&1 || :
+  systemctl restart print54.service >/dev/null 2>&1 || :
+fi
+exit 0
+
+%preun
+if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
+  systemctl disable --now print54.service >/dev/null 2>&1 || :
+fi
+exit 0
+
+%postun
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || :
+fi
+exit 0
+
+%files
+%defattr(-,root,root,-)
+%attr(0755,root,root) /usr/bin/printservice
+%attr(0755,root,root) /usr/bin/print54-desktop
+%attr(0644,root,root) /usr/lib/systemd/system/print54.service
+%attr(0644,root,root) /usr/share/applications/print54.desktop
+%config(noreplace) %attr(0644,root,root) /etc/xdg/autostart/print54-desktop.desktop
+%attr(0644,root,root) /usr/share/icons/hicolor/*/apps/print54.png

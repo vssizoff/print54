@@ -188,29 +188,36 @@ telegram:
 
 ### Windows 10/11
 
-- Установщик `.exe` или `.msi`.
-- Устанавливает Print Service как Windows Service.
-- Создаёт/настраивает каталог `%ProgramData%/PrintAgent/` с ACL.
+- NSIS-установщик `Print54-Setup-<version>.exe` (собирается на Windows через
+  `scripts/build-windows.ps1`, шаблон `packaging/windows/installer.nsi`).
+- Устанавливает Print Service как Windows Service `Print54Service` с
+  автозапуском.
+- Создаёт/настраивает каталог `%ProgramData%/Print54/` с ACL только для SYSTEM
+  и Administrators.
 - Устанавливает Print Desktop для пользовательской сессии и автозапуска при входе.
-- Проверяет наличие WebView2 Runtime для Wails.
+- Проверяет наличие WebView2 Runtime для Wails (при сборке можно встроить
+  Evergreen Bootstrapper).
 - Принтеры не устанавливает и не ищет; использует системные очереди.
 
 ### Debian/Ubuntu
 
-- Пакет `.deb`.
-- Устанавливает Print Service как systemd system service.
-- Создаёт `/var/lib/print-agent/` и локальный IPC socket.
-- Добавляет desktop autostart/пользовательский запуск GUI при входе.
+- Пакет `.deb` (собирается `scripts/build-packages.sh --deb`).
+- Устанавливает Print Service как systemd system service `print54.service`.
+- Создаёт `/var/lib/print54/` и локальный IPC socket `/run/print54/printservice.sock`.
+- Добавляет desktop autostart/пользовательский запуск GUI при входе через
+  `/etc/xdg/autostart/print54-desktop.desktop`.
 - Использует установленный CUPS.
 - Указывает/проверяет GTK/WebKitGTK runtime для Wails.
 
 ### Fedora
 
-- Пакет `.rpm`, systemd service, CUPS и WebView dependencies.
+- Пакет `.rpm` (собирается `scripts/build-packages.sh --rpm`), systemd service,
+  CUPS и WebView dependencies.
 
 ### Arch/CachyOS
 
-- PKGBUILD, systemd service, CUPS и WebView dependencies.
+- PKGBUILD и `.pkg.tar.zst` (собираются `scripts/build-packages.sh --arch`),
+  systemd service, CUPS и WebView dependencies.
 
 ### Wails/Linux compatibility
 
@@ -221,7 +228,7 @@ telegram:
 1. Администратор в Telegram выбирает «Добавить ПК».
 2. Бот генерирует случайный одноразовый токен, показывает его администратору и сохраняет только хэш.
 3. Токен действует 24 часа и используется один раз.
-4. На ПК администратор вводит server URL и enrollment token.
+4. На ПК администратор вводит server URL и enrollment token в desktop GUI Print54 (регистрация выполняется через UI, CLI-команды enroll нет).
 5. Print Service регистрирует ПК, генерирует индивидуальный credential, сохраняет его защищённо.
 6. Сервер регистрирует ПК и выдаёт настройки синхронизации.
 7. В Telegram ПК появляется в списке устройств.

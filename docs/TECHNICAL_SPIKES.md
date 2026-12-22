@@ -39,7 +39,11 @@
 - Windows 10/11: сборка и запуск Wails, WebView2 Runtime.
 - Debian целевой версии, Ubuntu (в т.ч. необходимость legacy build tag
   Wails 3.0.x для старых GTK/WebKit), Fedora.
-- Автозапуск GUI при входе в сеанс и установщики `.exe`/`.msi`/`.deb`/`.rpm`/PKGBUILD.
+- Автозапуск GUI при входе в сеанс и установщики `.exe`/`.deb`/`.rpm`/PKGBUILD:
+  скрипты и шаблоны добавлены (`scripts/build-packages.sh`,
+  `scripts/build-windows.ps1`, `packaging/`), Linux-пакеты собраны на CachyOS;
+  установка на чистых Debian/Ubuntu/Fedora и NSIS-установщик на Windows не
+  проверялись.
 - Матрица должна быть продублирована в CI на конкретных релизах дистрибутивов.
 
 ## 3. Linux printer spike (CUPS/IPP)
