@@ -58,6 +58,10 @@ func (e *Engine) refreshPrintersLocked(ctx context.Context) error {
 		cancel()
 		if cerr != nil {
 			p.LastError = "Не удалось получить возможности драйвера: " + safeErr(cerr)
+			// Do not keep a stale snapshot: the queue cannot be validated or
+			// published until fresh capabilities are read successfully.
+			p.Capabilities = contracts.PrinterCapabilities{}
+			p.CapabilityHash = ""
 		} else {
 			caps.Seal()
 			p.Capabilities = caps
@@ -111,21 +115,26 @@ func (e *Engine) pushPrintersLocked(ctx context.Context) error {
 		// Still send an empty full sync so removed queues are marked missing.
 	}
 	updates := make([]serverclient.PrinterUpdate, 0, len(list))
-	for _, p := range list {
-		if p.CapabilityHash == "" {
+	for i := range list {
+		p := &list[i]
+		usable := p.LastError == "" && p.Capabilities.Usable()
+		if p.CapabilityHash == "" && usable {
 			p.Capabilities.Seal()
 			p.CapabilityHash = p.Capabilities.CapabilityHash
 			e.opMu.Lock()
-			_ = e.store.SavePrinter(p)
+			_ = e.store.SavePrinter(*p)
 			e.opMu.Unlock()
 		}
 		state := string(p.State)
 		if state == "" || state == "unknown" {
 			state = string(contracts.PrinterUnknown)
 		}
+		// Keep the operator's local publication preference, but only publish
+		// queues whose current capabilities are usable.
+		published := p.Published && p.Installed && usable
 		updates = append(updates, serverclient.PrinterUpdate{
 			OSPrinterKey: p.OSPrinterKey, SystemName: p.SystemName, DisplayName: p.DisplayName,
-			Published: p.Published, Installed: p.Installed, OSState: state, Capabilities: p.Capabilities,
+			Published: published, Installed: p.Installed, OSState: state, Capabilities: p.Capabilities,
 		})
 	}
 	pctx, cancel := context.WithTimeout(ctx, 25*time.Second)
@@ -218,6 +227,10 @@ func (e *Engine) SetPrinterPublished(key string, published bool) ([]store.LocalP
 		e.opMu.Unlock()
 		return nil, apperr.New(apperr.CodeNotFound, "Принтер не найден")
 	}
+	if published && (p.LastError != "" || !p.Capabilities.Usable()) {
+		e.opMu.Unlock()
+		return nil, apperr.New(apperr.CodePrinterUnavailable, "Возможности драйвера принтера недоступны: публикация для Telegram запрещена. Обновите список принтеров или выберите другую очередь.")
+	}
 	p.Published = published
 	p.NeedsSync = true
 	if err := e.store.SavePrinter(p); err != nil {
@@ -266,7 +279,7 @@ func (e *Engine) selectablePrintersLocked() []store.LocalPrinter {
 	list, _ := e.store.ListPrinters()
 	out := make([]store.LocalPrinter, 0, len(list))
 	for _, p := range list {
-		if p.Installed && p.Published && p.ServerID != "" {
+		if p.Installed && p.Published && p.ServerID != "" && p.LastError == "" && p.Capabilities.Usable() {
 			out = append(out, p)
 		}
 	}

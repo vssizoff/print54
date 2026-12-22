@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   PdfPreview, PrintSettingsForm,
-  STATUS_LABELS, cloneSettings, estimatePhysicalSheets, resetUnsupportedSettings, selectedPageCount, validateSettings,
+  STATUS_LABELS, cloneSettings, estimatePhysicalSheets, hasUsableCapabilities, resetUnsupportedSettings, selectedPageCount, validateSettings,
 } from '@print54/ui'
 import type { PrintSettings, PrinterCapabilities } from '@print54/ui'
 import { ServiceError, service } from './service'
@@ -118,7 +118,7 @@ function settingsSummary(s?: PrintSettings | null): Array<[string, string]> {
 const isEnrolled = computed(() => !!status.value?.enrolled)
 const connected = computed(() => !!status.value?.connected)
 const printersSelectable = computed<PrinterInfoView[]>(() => {
-  const list = printers.value.filter((p) => p.installed && p.published && !!p.server_id)
+  const list = printers.value.filter((p) => p.installed && p.published && !!p.server_id && !p.last_error && hasUsableCapabilities(p.capabilities))
   const currentServerId = view.value?.local?.printer_id || view.value?.local?.job?.printer_id || ''
   if (currentServerId) {
     const cur = printers.value.find((p) => p.server_id === currentServerId && p.installed)
@@ -131,6 +131,7 @@ const selectedPrinter = computed<PrinterInfoView | null>(() => {
   return printers.value.find((p) => p.os_printer_key === selectedPrinterKey.value) || null
 })
 const selectedPrinterCaps = computed<PrinterCapabilities | null>(() => selectedPrinter.value?.capabilities || view.value?.printer?.capabilities || null)
+const selectedPrinterUsable = computed(() => hasUsableCapabilities(selectedPrinterCaps.value))
 const dirty = computed(() => {
   if (!settings.value) return false
   return selectedPrinterKey.value !== originalPrinterKey.value || JSON.stringify(settings.value) !== originalSettingsJSON.value
@@ -148,7 +149,7 @@ const selectedPages = computed(() => {
   return selectedPageCount(settings.value, view.value.local.job.page_count || 0)
 })
 const canPrintNow = computed(() => {
-  return !!view.value && view.value.can_print && editorOpen.value && !busy.value && !dirty.value && formErrors.value.length === 0 && !!selectedPrinter.value
+  return !!view.value && view.value.can_print && editorOpen.value && !busy.value && !dirty.value && formErrors.value.length === 0 && !!selectedPrinter.value && selectedPrinterUsable.value
 })
 const printBlockText = computed(() => {
   if (!view.value) return ''
@@ -157,6 +158,24 @@ const printBlockText = computed(() => {
   if (dirty.value) return 'Настройки изменены. Сохраните их перед печатью.'
   if (formErrors.value.length) return 'Исправьте ошибки в настройках перед печатью.'
   return ''
+})
+const canQuickPrint = computed(() => {
+  if (!view.value || busy.value || !view.value.can_print) return false
+  if (editorOpen.value) return canPrintNow.value
+  return view.value.can_edit && !!selectedPrinter.value && selectedPrinterUsable.value && !dirty.value && formErrors.value.length === 0
+})
+const quickPrintTitle = computed(() => {
+  if (!view.value) return ''
+  if (!view.value.can_print) return view.value.print_block_reason || 'Печать сейчас недоступна.'
+  if (!editorOpen.value && !view.value.can_edit) return view.value.edit_block_reason || 'Редактирование недоступно.'
+  if (dirty.value) return 'Настройки изменены. Сохраните их перед печатью.'
+  if (formErrors.value.length) return 'Исправьте ошибки в настройках перед печатью.'
+  if (!selectedPrinter.value) return 'Выберите принтер.'
+  return printBlockText.value
+})
+const serviceErrorText = computed(() => {
+  const msg = (serviceError.value || '').trim().replace(/[.\s]+$/, '')
+  return `${msg}. Убедитесь, что локальная служба печати Print54Service (Windows) или print54.service (Linux) запущена.`
 })
 const completedHistory = computed(() => history.value.filter((v) => v.local.status === 'completed'))
 const previewKey = computed(() => {
@@ -181,10 +200,10 @@ function initEditor(v: JobView) {
   const currentServerId = v.local.printer_id || v.local.job.printer_id || v.printer?.server_id || ''
   let key = ''
   const candidate = printers.value.find((p) => p.installed && p.server_id === currentServerId)
-    || printers.value.find((p) => p.installed && p.published && p.server_id)
+    || printers.value.find((p) => p.installed && p.published && p.server_id && !p.last_error && hasUsableCapabilities(p.capabilities))
   if (candidate) {
     key = candidate.os_printer_key
-    if (candidate.server_id !== currentServerId && currentServerId) {
+    if (candidate.server_id !== currentServerId && currentServerId && hasUsableCapabilities(candidate.capabilities)) {
       const r = resetUnsupportedSettings(next, candidate.capabilities)
       next = r.settings
       resetNotice.value = r.reset.map(fieldLabel)
@@ -292,6 +311,10 @@ function onPrinterChange() {
   const p = selectedPrinter.value
   clearMessages()
   if (!p) return
+  if (!hasUsableCapabilities(p.capabilities)) {
+    resetNotice.value = []
+    return
+  }
   const r = resetUnsupportedSettings(settings.value, p.capabilities)
   settings.value = r.settings
   resetNotice.value = r.reset.map(fieldLabel)
@@ -308,6 +331,10 @@ function onPagesLoaded(n: number) {
 
 async function onSaveSettings() {
   if (!view.value || !settings.value || !selectedPrinter.value) return
+  if (!selectedPrinterUsable.value) {
+    errorMsg.value = 'Возможности драйвера выбранного принтера недоступны. Выберите другую очередь.'
+    return
+  }
   clearMessages()
   busy.value = true
   try {
@@ -360,6 +387,38 @@ async function onStartPrint() {
   } finally {
     busy.value = false
   }
+}
+
+// Quick print button on the job selection page: opening the job claims
+// ownership exactly like opening the editor, then immediately starts the
+// explicit print attempt. Settings are validated before anything is submitted.
+async function onQuickPrint() {
+  if (!view.value || busy.value) return
+  clearMessages()
+  const jobID = view.value.local.job.id
+  if (!editorOpen.value) {
+    busy.value = true
+    try {
+      const opened = await service.openJob(jobID)
+      applyView(opened, true)
+      editorOpen.value = true
+    } catch (e) {
+      errorMsg.value = describeError(e)
+      await refreshQueue()
+      try {
+        const fresh = await service.getJob(jobID)
+        applyView(fresh, true)
+      } catch { /* ignore */ }
+      return
+    } finally {
+      busy.value = false
+    }
+  }
+  if (!canPrintNow.value) {
+    errorMsg.value = printBlockText.value || 'Печать сейчас недоступна.'
+    return
+  }
+  await onStartPrint()
 }
 
 async function onDeleteJob(jobId?: string) {
@@ -613,7 +672,7 @@ onBeforeUnmount(() => {
 
     <main class="app-main">
       <div v-if="serviceError" class="banner error">
-        <span>Локальная служба печати недоступна: {{ serviceError }}. Убедитесь, что служба printservice запущена.</span>
+        <span>{{ serviceErrorText }}</span>
         <button type="button" @click="serviceError = ''">×</button>
       </div>
       <div v-if="errorMsg" class="banner error">
@@ -713,6 +772,15 @@ onBeforeUnmount(() => {
 
                 <div class="head-actions">
                   <button
+                    type="button"
+                    class="btn print-head-btn"
+                    :disabled="!canQuickPrint"
+                    :title="quickPrintTitle"
+                    @click="onQuickPrint"
+                  >
+                    {{ busy ? 'Отправка…' : 'Печать' }}
+                  </button>
+                  <button
                     v-if="!editorOpen"
                     type="button"
                     class="btn primary"
@@ -798,29 +866,33 @@ onBeforeUnmount(() => {
                       Нет опубликованных локальных принтеров. Откройте вкладку «Принтеры» и опубликуйте нужную очередь.
                     </small>
                   </div>
+                  <div v-if="selectedPrinter && !selectedPrinterUsable" class="banner error">
+                    Не удалось получить возможности драйвера для выбранного принтера. Настройка и печать недоступны — обновите список принтеров, выберите другую очередь или проверьте драйвер в Windows.
+                  </div>
                   <div v-if="resetNotice.length" class="banner info">
                     При смене принтера часть настроек сброшена: {{ resetNotice.join(', ') }}. Проверьте параметры.
                   </div>
-                  <div v-if="settings && selectedPrinterCaps" class="summary-line">
+                  <div v-if="settings && selectedPrinterCaps && selectedPrinterUsable" class="summary-line">
                     <span>Страниц к печати: <b>{{ selectedPages }}</b></span>
                     <span v-if="physicalSheets !== null">≈ физических листов: <b>{{ physicalSheets }}</b> (оценка)</span>
                     <span v-if="selectedPrinter">Очередь: <b>{{ selectedPrinter.system_name }}</b></span>
                   </div>
                   <PrintSettingsForm
-                    v-if="settings && selectedPrinterCaps"
+                    v-if="settings && selectedPrinterCaps && selectedPrinterUsable"
                     :capabilities="selectedPrinterCaps"
                     :model-value="settings"
                     :page-count="view.local.job.page_count"
                     :disabled="busy || !view.can_edit || !!view.local.sync_conflict"
                     @update:model-value="onSettingsUpdate"
                   />
+                  <div v-else-if="selectedPrinter && !selectedPrinterUsable" class="muted">Настройки недоступны: не удалось получить возможности драйвера.</div>
                   <div v-else class="muted">Выберите принтер, чтобы увидеть доступные настройки.</div>
 
                   <div class="actions">
                     <button
                       type="button"
                       class="btn secondary"
-                      :disabled="busy || !dirty || !view.can_edit || !!view.local.sync_conflict || formErrors.length > 0 || !selectedPrinter"
+                      :disabled="busy || !dirty || !view.can_edit || !!view.local.sync_conflict || formErrors.length > 0 || !selectedPrinter || !selectedPrinterUsable"
                       @click="onSaveSettings"
                     >
                       Сохранить настройки
@@ -945,13 +1017,16 @@ onBeforeUnmount(() => {
                 <span v-if="p.needs_sync" class="warn-text">ожидает синхронизации</span>
               </div>
               <div v-if="p.last_error" class="note warn-note">{{ p.last_error }}</div>
+              <div v-if="!hasUsableCapabilities(p.capabilities)" class="note fail-note">
+                Возможности драйвера недоступны: очередь нельзя опубликовать для Telegram и использовать для печати из Mini App.
+              </div>
               <div class="cap-block">
-                <div class="cap-title">Возможности ({{ p.capabilities.adapter }}, hash <code>{{ (p.capability_hash || '').slice(0, 12) }}</code>)</div>
-                <div class="cap-row">Форматы: {{ (p.capabilities.standard.media_sizes || []).map((m) => m.label || m.id).join(', ') || '—' }}</div>
-                <div class="cap-row">Двусторонняя: {{ (p.capabilities.standard.duplex_modes || []).join(', ') || '—' }}</div>
-                <div class="cap-row">Цвет: {{ (p.capabilities.standard.color_modes || []).join(', ') || '—' }}</div>
-                <div class="cap-row">N-up: {{ (p.capabilities.standard.n_up_values || []).join(', ') || '1' }}</div>
-                <div class="cap-row">Параметры драйвера: {{ (p.capabilities.vendor_options || []).filter((v) => v.available !== false).length }} доступно</div>
+                <div class="cap-title">Возможности ({{ p.capabilities.adapter || '—' }}, hash <code>{{ (p.capability_hash || '').slice(0, 12) }}</code>)</div>
+                <div class="cap-row">Форматы: {{ (p.capabilities?.standard?.media_sizes || []).map((m) => m.label || m.id).join(', ') || '—' }}</div>
+                <div class="cap-row">Двусторонняя: {{ (p.capabilities?.standard?.duplex_modes || []).join(', ') || '—' }}</div>
+                <div class="cap-row">Цвет: {{ (p.capabilities?.standard?.color_modes || []).join(', ') || '—' }}</div>
+                <div class="cap-row">N-up: {{ (p.capabilities?.standard?.n_up_values || []).join(', ') || '1' }}</div>
+                <div class="cap-row">Параметры драйвера: {{ (p.capabilities?.vendor_options || []).filter((v) => v.available !== false).length }} доступно</div>
               </div>
               <div class="printer-actions">
                 <label class="field inline">
@@ -959,7 +1034,14 @@ onBeforeUnmount(() => {
                   <input v-model="printerDrafts[p.os_printer_key]" type="text" maxlength="120" :disabled="busy" />
                 </label>
                 <button type="button" class="btn secondary small-btn" :disabled="busy || !(printerDrafts[p.os_printer_key] || '').trim() || printerDrafts[p.os_printer_key] === p.display_name" @click="onRenamePrinter(p)">Сохранить имя</button>
-                <button type="button" class="btn" :class="p.published ? 'danger' : 'primary'" :disabled="busy || !p.installed" @click="onTogglePublished(p)">
+                <button
+                  type="button"
+                  class="btn"
+                  :class="p.published ? 'danger' : 'primary'"
+                  :disabled="busy || !p.installed || (!p.published && !hasUsableCapabilities(p.capabilities))"
+                  :title="!p.published && !hasUsableCapabilities(p.capabilities) ? 'Возможности драйвера недоступны — публикация запрещена.' : ''"
+                  @click="onTogglePublished(p)"
+                >
                   {{ p.published ? 'Снять с публикации' : 'Опубликовать для Telegram' }}
                 </button>
               </div>

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -33,6 +34,7 @@ type fakeAdapter struct {
 	jobStates    []adapter.JobState
 	printerState contracts.PrinterState
 	failSubmit   error
+	failCaps     error
 }
 
 func newFakeAdapter() *fakeAdapter {
@@ -74,6 +76,11 @@ func (f *fakeAdapter) ListPrinters(ctx context.Context) ([]adapter.PrinterInfo, 
 }
 
 func (f *fakeAdapter) GetCapabilities(ctx context.Context, systemName string) (contracts.PrinterCapabilities, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failCaps != nil {
+		return contracts.PrinterCapabilities{}, f.failCaps
+	}
 	return f.caps, nil
 }
 
@@ -127,6 +134,8 @@ type fakeServer struct {
 	pdfs            map[string][]byte
 	printers        map[string]string // os key -> printer id
 	attempts        map[string]contracts.PrintAttempt
+	printerPub      map[string]bool
+	printerCaps     map[string]contracts.PrinterCapabilities
 	requests        []string
 	batchCalls      int
 	conflictOnClaim bool
@@ -136,7 +145,11 @@ type fakeServer struct {
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
-	fs := &fakeServer{t: t, jobs: map[string]contracts.Job{}, pdfs: map[string][]byte{}, printers: map[string]string{}, attempts: map[string]contracts.PrintAttempt{}, cursor: 1}
+	fs := &fakeServer{
+		t: t, jobs: map[string]contracts.Job{}, pdfs: map[string][]byte{}, printers: map[string]string{},
+		attempts: map[string]contracts.PrintAttempt{}, printerPub: map[string]bool{},
+		printerCaps: map[string]contracts.PrinterCapabilities{}, cursor: 1,
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/device/enroll", fs.handleEnroll)
 	mux.HandleFunc("POST /api/v1/device/heartbeat", fs.handleHeartbeat)
@@ -233,6 +246,8 @@ func (fs *fakeServer) handlePrinterSync(w http.ResponseWriter, r *http.Request) 
 			id = "printer-1"
 			fs.printers[p.OSPrinterKey] = id
 		}
+		fs.printerPub[p.OSPrinterKey] = p.Published
+		fs.printerCaps[p.OSPrinterKey] = p.Capabilities
 		out = append(out, map[string]any{
 			"os_printer_key": p.OSPrinterKey, "printer_id": id, "published": p.Published,
 			"installed": p.Installed, "capabilities_hash": p.Capabilities.CapabilityHash,
@@ -1029,6 +1044,108 @@ func TestFailedPrintRequiresManualRetry(t *testing.T) {
 	}
 	if ad.submitCount != 2 {
 		t.Fatalf("manual retry submit count: %d", ad.submitCount)
+	}
+}
+
+func TestCapabilityFailureUnpublishesAndBlocks(t *testing.T) {
+	fs := newFakeServer(t)
+	ad := newFakeAdapter()
+	e := setupEnrolled(t, fs, ad)
+	ctx := context.Background()
+	key := "cups:DCP-T510W"
+
+	if _, err := e.SetPrinterPublished(key, true); err != nil {
+		t.Fatalf("publish usable printer: %v", err)
+	}
+	fs.mu.Lock()
+	initialPublished := fs.printerPub[key]
+	fs.mu.Unlock()
+	if !initialPublished {
+		t.Fatalf("usable printer was not pushed as published")
+	}
+
+	// Capability extraction failure must clear the snapshot and push the
+	// queue as unpublished while preserving the operator's local preference.
+	ad.mu.Lock()
+	ad.failCaps = errors.New("spooler capability read failed")
+	ad.mu.Unlock()
+	if err := e.RefreshPrinters(ctx); err != nil {
+		t.Fatalf("refresh with failed capabilities: %v", err)
+	}
+	p, ok, err := e.store.GetPrinter(key)
+	if err != nil || !ok {
+		t.Fatalf("get printer: %v ok=%v", err, ok)
+	}
+	if p.LastError == "" || p.Capabilities.Usable() || p.CapabilityHash != "" {
+		t.Fatalf("failed capabilities were not cleared: %+v", p)
+	}
+	if !p.Published {
+		t.Fatalf("local publication preference must be preserved")
+	}
+	fs.mu.Lock()
+	pushedPublished := fs.printerPub[key]
+	pushedCaps := fs.printerCaps[key]
+	fs.mu.Unlock()
+	if pushedPublished || pushedCaps.Usable() {
+		t.Fatalf("unusable printer must not be pushed as published: published=%v caps=%+v", pushedPublished, pushedCaps)
+	}
+	views, err := e.ListPrinterViews()
+	if err != nil || len(views) != 1 {
+		t.Fatalf("printer views: %v len=%d", err, len(views))
+	}
+	if views[0].Available || views[0].StatusText != "Возможности драйвера недоступны" {
+		t.Fatalf("unusable printer advertised as available: %+v", views[0])
+	}
+	if sel := e.selectablePrintersLocked(); len(sel) != 0 {
+		t.Fatalf("unusable printer must not be selectable: %+v", sel)
+	}
+	if _, err := e.SetPrinterPublished(key, true); appErrCode(err) != apperr.CodePrinterUnavailable {
+		t.Fatalf("expected publication rejection, got %v", err)
+	}
+
+	// A job assigned to the queue cannot be printed or configured.
+	pdf := []byte("%PDF-1.4 capability failure job")
+	fs.addQueuedJob("job-caps", pdf)
+	if err := e.pullSync(ctx); err != nil {
+		t.Fatalf("pull sync: %v", err)
+	}
+	if _, err := e.OpenJob(ctx, "job-caps"); err != nil {
+		t.Fatalf("open job: %v", err)
+	}
+	view, err := e.GetJobView("job-caps")
+	if err != nil {
+		t.Fatalf("get job view: %v", err)
+	}
+	if view.CanPrint || !strings.Contains(view.PrintBlockReason, "возможности драйвера") {
+		t.Fatalf("unusable printer still allows printing: can_print=%v reason=%q", view.CanPrint, view.PrintBlockReason)
+	}
+	if _, err := e.StartPrint(ctx, PrintInput{JobID: "job-caps"}); appErrCode(err) != apperr.CodePrinterUnavailable {
+		t.Fatalf("expected print rejection, got %v", err)
+	}
+	ad.mu.Lock()
+	submits := ad.submitCount
+	ad.mu.Unlock()
+	if submits != 0 {
+		t.Fatalf("unexpected spooler submission: %d", submits)
+	}
+
+	// Once capabilities are readable again, the preserved desired flag
+	// republishes the queue automatically.
+	ad.mu.Lock()
+	ad.failCaps = nil
+	ad.mu.Unlock()
+	if err := e.RefreshPrinters(ctx); err != nil {
+		t.Fatalf("refresh after recovery: %v", err)
+	}
+	p, _, _ = e.store.GetPrinter(key)
+	if p.LastError != "" || !p.Capabilities.Usable() {
+		t.Fatalf("recovered capabilities not stored: %+v", p)
+	}
+	fs.mu.Lock()
+	recoveredPublished := fs.printerPub[key]
+	fs.mu.Unlock()
+	if !recoveredPublished {
+		t.Fatalf("recovered printer was not republished")
 	}
 }
 

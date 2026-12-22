@@ -309,6 +309,9 @@ func (s *Service) validatePrinterSettings(ctx context.Context, q db.Q, current *
 	if !p.Published || !p.Installed {
 		return p, contracts.PrintSettings{}, apperr.New(apperr.CodePrinterUnavailable, "Принтер не опубликован или отсутствует в системе", nil)
 	}
+	if !p.Capabilities.Usable() {
+		return p, contracts.PrintSettings{}, apperr.New(apperr.CodePrinterUnavailable, "Возможности драйвера принтера недоступны. Выберите другой принтер или настройте печать на ПК.", nil)
+	}
 	// PC must not be revoked.
 	var revoked *time.Time
 	if err := q.QueryRow(ctx, `SELECT revoked_at FROM print_nodes WHERE id=$1`, p.PCID).Scan(&revoked); err != nil {

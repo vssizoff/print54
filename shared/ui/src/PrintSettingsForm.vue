@@ -65,22 +65,26 @@ function onPagesInput() {
   }
 }
 
-const caps = computed(() => props.capabilities.standard)
-const mediaSizes = computed(() => caps.value.media_sizes || [])
-const duplexModes = computed(() => caps.value.duplex_modes || [])
-const colorModes = computed(() => caps.value.color_modes || [])
+const caps = computed(() => props.capabilities?.standard || ({} as PrinterCapabilities['standard']))
+const arr = <T,>(v: T[] | null | undefined): T[] => (Array.isArray(v) ? v : [])
+const mediaSizes = computed(() => arr(caps.value.media_sizes))
+const duplexModes = computed(() => arr(caps.value.duplex_modes))
+const colorModes = computed(() => arr(caps.value.color_modes))
 const orientations = computed(() => {
-  const list = caps.value.orientations || []
+  const list = arr(caps.value.orientations)
   return list.length ? list : ['auto', 'portrait', 'landscape']
 })
-const scalings = computed(() => (caps.value.scalings && caps.value.scalings.length ? caps.value.scalings : ['actual', 'fit']))
+const scalings = computed(() => {
+  const list = arr(caps.value.scalings)
+  return list.length ? list : ['actual', 'fit']
+})
 const nupOptions = computed(() => {
-  const list = caps.value.n_up_values || []
+  const list = arr(caps.value.n_up_values)
   const set = new Set<number>([1, ...list.filter((n) => n > 0)])
   return Array.from(set).sort((a, b) => a - b)
 })
-const maxCopies = computed(() => (caps.value.max_copies > 0 ? caps.value.max_copies : 999))
-const vendorAll = computed(() => (props.capabilities.vendor_options || []).filter((v) => v.available !== false && v.editable !== false))
+const maxCopies = computed(() => (Number(caps.value.max_copies) > 0 ? Number(caps.value.max_copies) : 999))
+const vendorAll = computed(() => arr(props.capabilities?.vendor_options).filter((v) => v.available !== false && v.editable !== false))
 const vendorMain = computed(() => vendorAll.value.filter((v) => !v.advanced))
 const vendorAdvanced = computed(() => vendorAll.value.filter((v) => v.advanced))
 const errors = computed(() => validateSettings(props.capabilities, props.modelValue, props.pageCount))
@@ -166,17 +170,17 @@ function optionLabel(id: string, labels: Record<string, string>): string {
           </select>
         </label>
 
-        <label v-if="(caps.qualities || []).length" class="ps-field">
+        <label v-if="arr(caps.qualities).length" class="ps-field">
           <span>Качество</span>
           <select :disabled="disabled" :value="local.quality_id || ''" @change="update({ quality_id: ($event.target as HTMLSelectElement).value || null })">
-            <option v-for="q in caps.qualities" :key="q.id" :value="q.id">{{ q.label || q.id }}</option>
+            <option v-for="q in arr(caps.qualities)" :key="q.id" :value="q.id">{{ q.label || q.id }}</option>
           </select>
         </label>
 
-        <label v-if="(caps.input_trays || []).length" class="ps-field">
+        <label v-if="arr(caps.input_trays).length" class="ps-field">
           <span>Лоток</span>
           <select :disabled="disabled" :value="local.input_tray_id || ''" @change="update({ input_tray_id: ($event.target as HTMLSelectElement).value || null })">
-            <option v-for="t in caps.input_trays" :key="t.id" :value="t.id">{{ t.label || t.id }}</option>
+            <option v-for="t in arr(caps.input_trays)" :key="t.id" :value="t.id">{{ t.label || t.id }}</option>
           </select>
         </label>
 

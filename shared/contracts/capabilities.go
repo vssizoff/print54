@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"strings"
 )
 
 // MediaSize is a paper/media size exposed by the driver.
@@ -111,6 +112,18 @@ func (c *PrinterCapabilities) Seal() string {
 	c.SchemaVersion = CapabilitiesSchemaVersion
 	c.CapabilityHash = ComputeCapabilitiesHash(*c)
 	return c.CapabilityHash
+}
+
+// Usable reports whether the snapshot contains the minimum data required to
+// configure and validate print settings. A failed driver capability read is
+// stored as a zero snapshot and must never be published to the Mini App or
+// treated as a printable queue.
+func (c PrinterCapabilities) Usable() bool {
+	return c.SchemaVersion == CapabilitiesSchemaVersion &&
+		strings.TrimSpace(c.Adapter) != "" &&
+		len(c.Standard.MediaSizes) > 0 &&
+		len(c.Standard.DuplexModes) > 0 &&
+		len(c.Standard.ColorModes) > 0
 }
 
 // DefaultSettingsForCapabilities builds a settings value where every field is

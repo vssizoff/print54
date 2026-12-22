@@ -112,6 +112,8 @@ code { background: #edf2f7; padding: 1px 4px; border-radius: 4px; font-size: 12p
 .print-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0; }
 .print-btn { width: 100%; min-height: 48px; font-size: 16px; background: #2f855a; color: #fff; }
 .print-btn:hover:not(:disabled) { background: #276749; }
+.print-head-btn { background: #2f855a; color: #fff; }
+.print-head-btn:hover:not(:disabled) { background: #276749; }
 .conflict-card h3 { margin: 0 0 6px; color: #7b341e; }
 .conflict-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
 @media (max-width: 900px) { .conflict-grid { grid-template-columns: 1fr; } }

@@ -1,26 +1,56 @@
-import type { PageRange, PagesSpec, PrintSettings, PrinterCapabilities } from './types'
+import type { PageRange, PagesSpec, PrintSettings, PrinterCapabilities, StandardCapabilities } from './types'
 
-export function defaultSettingsForCapabilities(caps: PrinterCapabilities): PrintSettings {
-  const d = caps.defaults || {}
-  const s = caps.standard || ({} as PrinterCapabilities['standard'])
-  const first = <T>(arr: T[] | undefined, fallback: T): T => (arr && arr.length > 0 ? arr[0] : fallback)
-  const media = first((s.media_sizes || []).map((m) => m.id), 'iso_a4_210x297mm')
-  const orientations = s.orientations || []
-  const scalings = s.scalings || []
+type CapsLike = Partial<PrinterCapabilities> | null | undefined
+type StandardLike = Partial<StandardCapabilities>
+
+function standardOf(caps: CapsLike): StandardLike {
+  const s = caps && caps.standard
+  return s && typeof s === 'object' ? s : {}
+}
+
+function list<T>(v: T[] | null | undefined): T[] {
+  return Array.isArray(v) ? v : []
+}
+
+// A printer is usable in the Mini App only when the service published a
+// capability snapshot that contains the core standard options. Failed driver
+// reads are stored as zero-value JSON snapshots (with null arrays), so this
+// guard must never throw and should gate selection/confirmation.
+export function hasUsableCapabilities(caps: CapsLike): boolean {
+  if (!caps || caps.schema_version !== 1 || !(caps.adapter || '').trim()) return false
+  const s = standardOf(caps)
+  return list(s.media_sizes).length > 0 && list(s.duplex_modes).length > 0 && list(s.color_modes).length > 0
+}
+
+export function defaultSettingsForCapabilities(caps: CapsLike): PrintSettings {
+  const d = caps?.defaults || ({} as PrinterCapabilities['defaults'])
+  const s = standardOf(caps)
+  const first = <T>(arr: T[] | null | undefined, fallback: T): T => {
+    const items = list(arr)
+    return items.length > 0 ? items[0] : fallback
+  }
+  const mediaSizes = list(s.media_sizes)
+  const orientations = list(s.orientations)
+  const scalings = list(s.scalings)
+  const qualities = list(s.qualities)
+  const trays = list(s.input_trays)
+  const rawMaxCopies = Number(s.max_copies)
+  const maxCopies = Number.isFinite(rawMaxCopies) && rawMaxCopies > 0 ? rawMaxCopies : 99
+  const media = first(mediaSizes.map((m) => m.id), 'iso_a4_210x297mm')
   const vendor: Record<string, unknown> = {}
-  for (const v of caps.vendor_options || []) {
+  for (const v of list(caps?.vendor_options)) {
     if (v.available !== false) vendor[v.id] = v.default
   }
   return {
-    copies: clamp(d.copies ?? 1, 1, s.max_copies && s.max_copies > 0 ? s.max_copies : 99),
+    copies: clamp(d.copies ?? 1, 1, maxCopies),
     pages: { mode: 'all', ranges: [] },
     orientation: d.orientation || (orientations.includes('auto') ? 'auto' : first(orientations, 'auto')),
     duplex: d.duplex || first(s.duplex_modes, 'one-sided'),
     color_mode: d.color_mode || first(s.color_modes, 'monochrome'),
     media_size_id: d.media_size_id || media,
     scaling: d.scaling || (scalings.length ? first(scalings, 'actual') : 'actual'),
-    quality_id: d.quality_id ?? (s.qualities && s.qualities.length ? s.qualities[0].id : null),
-    input_tray_id: d.input_tray_id ?? (s.input_trays && s.input_trays.length ? s.input_trays[0].id : null),
+    quality_id: d.quality_id ?? (qualities.length ? qualities[0].id : null),
+    input_tray_id: d.input_tray_id ?? (trays.length ? trays[0].id : null),
     n_up: d.n_up ?? 1,
     page_parity: 'all',
     reverse_order: false,
@@ -40,41 +70,48 @@ export function cloneSettings(s: PrintSettings): PrintSettings {
 
 // Mirrors contracts.ResetUnsupportedSettings: unsupported values fall back to
 // the new printer defaults and are reported so the UI can explain the reset.
-export function resetUnsupportedSettings(old: PrintSettings, caps: PrinterCapabilities): { settings: PrintSettings; reset: string[] } {
+export function resetUnsupportedSettings(old: PrintSettings, caps: CapsLike): { settings: PrintSettings; reset: string[] } {
   const def = defaultSettingsForCapabilities(caps)
   const out = cloneSettings(old)
   out.vendor_options = {}
   const reset: string[] = []
+  const st = standardOf(caps)
+  const mediaSizes = list(st.media_sizes)
+  const qualities = list(st.qualities)
+  const trays = list(st.input_trays)
+  const nUpValues = list(st.n_up_values)
+  const vendorSchemas = list(caps?.vendor_options)
   const hasStr = (v: string, arr: string[] | undefined) => !arr || arr.length === 0 || arr.includes(v)
-  if (!hasStr(out.orientation, caps.standard.orientations)) { out.orientation = def.orientation; reset.push('orientation') }
-  if (!hasStr(out.duplex, caps.standard.duplex_modes)) { out.duplex = def.duplex; reset.push('duplex') }
-  if (!hasStr(out.color_mode, caps.standard.color_modes)) { out.color_mode = def.color_mode; reset.push('color_mode') }
-  if (!(caps.standard.media_sizes || []).some((m) => m.id === out.media_size_id)) { out.media_size_id = def.media_size_id; reset.push('media_size_id') }
-  if (!hasStr(out.scaling, caps.standard.scalings)) { out.scaling = def.scaling; reset.push('scaling') }
-  if (!(caps.standard.qualities || []).length) {
+  if (!hasStr(out.orientation, list(st.orientations))) { out.orientation = def.orientation; reset.push('orientation') }
+  if (!hasStr(out.duplex, list(st.duplex_modes))) { out.duplex = def.duplex; reset.push('duplex') }
+  if (!hasStr(out.color_mode, list(st.color_modes))) { out.color_mode = def.color_mode; reset.push('color_mode') }
+  if (!mediaSizes.some((m) => m.id === out.media_size_id)) { out.media_size_id = def.media_size_id; reset.push('media_size_id') }
+  if (!hasStr(out.scaling, list(st.scalings))) { out.scaling = def.scaling; reset.push('scaling') }
+  if (!qualities.length) {
     if (out.quality_id !== null && out.quality_id !== undefined) reset.push('quality_id')
     out.quality_id = def.quality_id
-  } else if (!out.quality_id || !caps.standard.qualities.some((q) => q.id === out.quality_id)) {
+  } else if (!out.quality_id || !qualities.some((q) => q.id === out.quality_id)) {
     out.quality_id = def.quality_id
     reset.push('quality_id')
   }
-  if (out.input_tray_id && !(caps.standard.input_trays || []).some((t) => t.id === out.input_tray_id)) {
+  if (out.input_tray_id && !trays.some((t) => t.id === out.input_tray_id)) {
     out.input_tray_id = def.input_tray_id
     reset.push('input_tray_id')
   }
-  if (out.n_up !== 1 && !(caps.standard.n_up_values || []).includes(out.n_up)) { out.n_up = def.n_up; reset.push('n_up') }
+  if (out.n_up !== 1 && !nUpValues.includes(out.n_up)) { out.n_up = def.n_up; reset.push('n_up') }
   if (!['all', 'odd', 'even'].includes(out.page_parity)) { out.page_parity = 'all'; reset.push('page_parity') }
-  const maxCopies = caps.standard.max_copies > 0 ? caps.standard.max_copies : 999
+  const rawMaxCopies = Number(st.max_copies)
+  const maxCopies = Number.isFinite(rawMaxCopies) && rawMaxCopies > 0 ? rawMaxCopies : 999
   if (out.copies < 1 || out.copies > maxCopies) { out.copies = def.copies; reset.push('copies') }
   for (const [k, v] of Object.entries(old.vendor_options || {})) {
-    const schema = (caps.vendor_options || []).find((x) => x.id === k)
+    const schema = vendorSchemas.find((x) => x.id === k)
     if (!schema || schema.available === false || schema.editable === false || !vendorValueValid(schema, v)) {
       reset.push('vendor_options.' + k)
       continue
     }
     out.vendor_options[k] = v
   }
-  for (const schema of caps.vendor_options || []) {
+  for (const schema of vendorSchemas) {
     if (schema.available === false) continue
     if (!(schema.id in out.vendor_options)) out.vendor_options[schema.id] = schema.default
   }
@@ -115,20 +152,25 @@ export function parsePagesInput(text: string, pageCount?: number): { pages: Page
   return { pages: { mode: 'ranges', ranges } }
 }
 
-export function validateSettings(caps: PrinterCapabilities, s: PrintSettings, pageCount?: number): string[] {
+export function validateSettings(caps: CapsLike, s: PrintSettings, pageCount?: number): string[] {
+  if (!hasUsableCapabilities(caps)) {
+    return ['Возможности драйвера принтера недоступны. Выберите другой принтер или настройте печать на ПК.']
+  }
+  const st = standardOf(caps)
   const errors: string[] = []
-  const maxCopies = caps.standard.max_copies > 0 ? caps.standard.max_copies : 999
+  const rawMaxCopies = Number(st.max_copies)
+  const maxCopies = Number.isFinite(rawMaxCopies) && rawMaxCopies > 0 ? rawMaxCopies : 999
   if (s.copies < 1 || s.copies > maxCopies) errors.push(`Число копий должно быть от 1 до ${maxCopies}`)
   if (s.pages.mode === 'ranges') {
-    if (!s.pages.ranges.length) errors.push('Укажите диапазоны страниц')
-    for (const r of s.pages.ranges) {
+    if (!list(s.pages.ranges).length) errors.push('Укажите диапазоны страниц')
+    for (const r of list(s.pages.ranges)) {
       if (r.from < 1 || r.to < r.from || (pageCount && pageCount > 0 && r.to > pageCount)) errors.push('Диапазон страниц вне документа')
     }
   }
-  if (!caps.standard.media_sizes.some((m) => m.id === s.media_size_id)) errors.push('Формат бумаги не поддерживается принтером')
-  if (!caps.standard.duplex_modes.includes(s.duplex)) errors.push('Дуплекс не поддерживается принтером')
-  if (!caps.standard.color_modes.includes(s.color_mode)) errors.push('Цветной режим не поддерживается принтером')
-  for (const schema of caps.vendor_options || []) {
+  if (!list(st.media_sizes).some((m) => m.id === s.media_size_id)) errors.push('Формат бумаги не поддерживается принтером')
+  if (!list(st.duplex_modes).includes(s.duplex)) errors.push('Дуплекс не поддерживается принтером')
+  if (!list(st.color_modes).includes(s.color_mode)) errors.push('Цветной режим не поддерживается принтером')
+  for (const schema of list(caps?.vendor_options)) {
     if (schema.available === false || schema.editable === false) continue
     if (!vendorValueValid(schema, s.vendor_options?.[schema.id])) errors.push(`Некорректное значение «${schema.label}»`)
   }

@@ -81,20 +81,36 @@
 
 ## 4. Windows printer spike
 
-**Не проверено на Windows 10/11.** `desktop/service/internal/adapter/windows.go`
-является compile-only каркасом за build tag `windows`:
+**Частично проверено на Windows 11 (10.0.22631); печать и отмена не проверены.**
+`desktop/service/internal/adapter/windows.go` реализован под build tag
+`windows`:
 
 - перечисление очередей — `winspool.drv` `EnumPrintersW`;
-- остальные операции возвращают явную ошибку «не реализовано/не проверено»,
-  а не ложный успех.
+- capabilities читаются через `DocumentPropertiesW` (DEVMODE) и
+  `DeviceCapabilitiesW`: media sizes, duplex, color, orientation, quality,
+  input trays, max copies; снимок запечатывается capability hash;
+- ошибка чтения возможностей не публикует очередь для Telegram и не даёт
+  печатать из Mini App: снимок очищается, локально сохраняется `last_error`,
+  публикация запрещена до успешного повторного чтения;
+- отправка PDF, spooler job ID, terminal status и отмена возвращают явную
+  ошибку «не реализовано/не проверено», а не ложный успех.
+
+Проверено на локальном хосте Windows 11:
+
+- `TestPrinterInfo2Layout` — регрессионный тест раскладки `PRINTER_INFO_2W`
+  (краш службы при декодировании `EnumPrintersW`);
+- ручной read-only тест `TestWindowsLiveCapabilities`
+  (`PRINT54_WINDOWS_LIVE_TEST=1`, по умолчанию пропускается): `GetCapabilities`
+  успешно прочитал все четыре локальные очереди (OneNote, Microsoft Print to
+  PDF, оба Brother DCP-T510W).
 
 До production необходимо:
 
 1. Выбрать и проверить реальный PDF-rendering/print pipeline (нельзя считать
    произвольный PDF валидным RAW для любого драйвера; компромиссы памяти и
    качества зафиксировать).
-2. Реализовать чтение `PrintCapabilities`/`DEVMODE` и маппинг
-   `PrintSettings` → `PrintTicket`/`DEVMODE`, включая vendor options.
+2. Реализовать маппинг `PrintSettings` → `PrintTicket`/`DEVMODE`, включая
+   vendor options.
 3. Проверить отправку, spooler job ID, terminal status и отмену на Windows 10/11
    минимум с двумя классами драйверов.
 4. Проверить установку как Windows Service, `%ProgramData%/PrintAgent/` ACL,

@@ -52,6 +52,9 @@ func printerStatusText(p store.LocalPrinter) string {
 	if !p.Installed {
 		return "Очередь не найдена в системе"
 	}
+	if p.LastError != "" {
+		return "Возможности драйвера недоступны"
+	}
 	switch p.State {
 	case contracts.PrinterReady:
 		return "Готов"
@@ -69,7 +72,7 @@ func printerStatusText(p store.LocalPrinter) string {
 }
 
 func printerPrintable(p store.LocalPrinter) bool {
-	if !p.Installed {
+	if !p.Installed || p.LastError != "" || !p.Capabilities.Usable() {
 		return false
 	}
 	return p.State == contracts.PrinterReady || p.State == contracts.PrinterBusy
@@ -207,6 +210,8 @@ func (e *Engine) buildJobViewLocked(lj store.LocalJob) JobView {
 			}
 		} else if !v.Printer.Installed {
 			v.PrintBlockReason = "Принтер недоступен: очередь не найдена в системе."
+		} else if v.Printer.LastError != "" || !v.Printer.Capabilities.Usable() {
+			v.PrintBlockReason = "Принтер недоступен: возможности драйвера не прочитаны. Обновите список принтеров или выберите другую очередь."
 		} else if !printerPrintable(*v.Printer) {
 			v.PrintBlockReason = "Принтер недоступен: " + printerStatusText(*v.Printer) + "."
 		} else if !connected && !offlineOK {
@@ -604,6 +609,10 @@ func (e *Engine) saveJobSettings(ctx context.Context, in SaveSettingsInput) (Job
 	if !p.Installed {
 		e.opMu.Unlock()
 		return JobView{}, apperr.New(apperr.CodePrinterUnavailable, "Выбранный принтер недоступен: очередь не найдена в системе.")
+	}
+	if p.LastError != "" || !p.Capabilities.Usable() {
+		e.opMu.Unlock()
+		return JobView{}, apperr.New(apperr.CodePrinterUnavailable, "Возможности драйвера выбранного принтера недоступны. Обновите список принтеров или выберите другой принтер.")
 	}
 	currentServer := ptrString(lj.PrinterID)
 	if currentServer != "" && p.ServerID != currentServer && !p.Published {

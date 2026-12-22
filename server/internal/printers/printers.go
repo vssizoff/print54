@@ -73,6 +73,11 @@ func (s *Service) Sync(ctx context.Context, pcID string, updates []PrinterUpdate
 		}
 		caps.CapabilityHash = computed
 		u.Capabilities = caps
+		// Never expose a queue whose driver capabilities could not be read to
+		// the Mini App, even if an old/other client requested publication.
+		if !u.Capabilities.Usable() {
+			u.Published = false
+		}
 	}
 
 	var results []PrinterSyncResult
@@ -166,6 +171,9 @@ func (s *Service) ListPublished(ctx context.Context, now time.Time) ([]Published
 		}
 		p.PrinterStatus = normalizeOSState(osState)
 		_ = json.Unmarshal(capsRaw, &p.Capabilities)
+		if !p.Capabilities.Usable() {
+			continue
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()

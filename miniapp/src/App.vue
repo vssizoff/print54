@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   PdfPreview, PrintSettingsForm,
-  STATUS_LABELS, cloneSettings, estimatePhysicalSheets, resetUnsupportedSettings, selectedPageCount, validateSettings,
+  STATUS_LABELS, cloneSettings, estimatePhysicalSheets, hasUsableCapabilities, resetUnsupportedSettings, selectedPageCount, validateSettings,
 } from '@print54/ui'
 import type { Job, JobView, PrintSettings, PublishedPrinter } from '@print54/ui'
 import {
@@ -62,6 +62,7 @@ const selectedPrinter = computed<PublishedPrinter | null>(() => {
   return null
 })
 const editable = computed(() => view.value?.editable === true && !isTerminal.value)
+const selectedPrinterUsable = computed(() => hasUsableCapabilities(selectedPrinter.value?.capabilities))
 const dirty = computed(() => {
   if (!settings.value || !originalSettings.value) return false
   return selectedPrinterId.value !== originalPrinterId.value || JSON.stringify(settings.value) !== JSON.stringify(originalSettings.value)
@@ -70,7 +71,7 @@ const formErrors = computed(() => {
   if (!settings.value || !selectedPrinter.value) return []
   return validateSettings(selectedPrinter.value.capabilities, settings.value, view.value?.job.page_count || 0)
 })
-const canConfirm = computed(() => editable.value && !!selectedPrinter.value && !!settings.value && formErrors.value.length === 0 && !busy.value)
+const canConfirm = computed(() => editable.value && !!selectedPrinter.value && selectedPrinterUsable.value && !!settings.value && formErrors.value.length === 0 && !busy.value)
 const blockMessage = computed(() => {
   const reason = view.value?.edit_block_reason || ''
   switch (reason) {
@@ -99,7 +100,7 @@ function describeError(e: unknown): string {
       case 'CAPABILITIES_STALE': return 'Возможности принтера изменились. Загружены актуальные параметры.'
       case 'CONTROL_ALREADY_TRANSFERRED': return 'Управление настройками уже передано на ПК.'
       case 'PC_UNAVAILABLE': return 'ПК сейчас недоступен. Попробуйте позже.'
-      case 'PRINTER_UNAVAILABLE': return 'Принтер недоступен или снят с публикации.'
+      case 'PRINTER_UNAVAILABLE': return e.message || 'Принтер недоступен или снят с публикации.'
       case 'JOB_EXPIRED': return 'Срок хранения задания истёк.'
       case 'JOB_TERMINAL': return e.message
       default: return e.message || 'Произошла ошибка'
@@ -168,11 +169,13 @@ function applyJobView(v: JobView) {
   let printerId = job.printer_id || ''
   const available = printers.value.find((p) => p.printer_id === printerId)
   if (!printerId || !available) {
-    if (!printerId && printers.value.length > 0) printerId = printers.value[0].printer_id
+    if (!printerId && printers.value.length > 0) {
+      printerId = (printers.value.find((p) => hasUsableCapabilities(p.capabilities)) || printers.value[0]).printer_id
+    }
   }
   const targetPrinter = printers.value.find((p) => p.printer_id === printerId) || null
   let resetFields: string[] = []
-  if (targetPrinter) {
+  if (targetPrinter && hasUsableCapabilities(targetPrinter.capabilities)) {
     const r = resetUnsupportedSettings(next, targetPrinter.capabilities)
     next = r.settings
     resetFields = r.reset
@@ -217,9 +220,13 @@ function onPrinterChange() {
   if (!settings.value) return
   const p = selectedPrinter.value
   if (p) {
-    const r = resetUnsupportedSettings(settings.value, p.capabilities)
-    settings.value = r.settings
-    resetNotice.value = r.reset.map(fieldLabel)
+    if (!hasUsableCapabilities(p.capabilities)) {
+      resetNotice.value = []
+    } else {
+      const r = resetUnsupportedSettings(settings.value, p.capabilities)
+      settings.value = r.settings
+      resetNotice.value = r.reset.map(fieldLabel)
+    }
   }
   successMsg.value = ''
 }
@@ -344,7 +351,8 @@ function formatDate(iso?: string): string {
 function printerOptionLabel(p: PublishedPrinter): string {
   const offline = p.pc_status !== 'online' ? ' · ПК офлайн' : ''
   const pstate = p.printer_status && p.printer_status !== 'ready' ? ` · ${p.printer_status}` : ''
-  return `${p.printer_name} — ${p.pc_name}${offline}${pstate}`
+  const unusable = !hasUsableCapabilities(p.capabilities) ? ' · настройка недоступна' : ''
+  return `${p.printer_name} — ${p.pc_name}${offline}${pstate}${unusable}`
 }
 
 function statusLabel(status: string): string { return STATUS_LABELS[status] || status }
@@ -435,17 +443,21 @@ onMounted(() => { void init() })
                 <div class="readonly-value">{{ printerOptionLabel(selectedPrinter) }}</div>
               </div>
 
+              <div v-if="selectedPrinter && !selectedPrinterUsable" class="banner error">
+                Не удалось получить возможности драйвера для выбранного принтера. Настройка из Telegram недоступна — выберите другой принтер или настройте печать на ПК.
+              </div>
+
               <div v-if="resetNotice.length" class="banner info">
                 Часть настроек сброшена для выбранного принтера: {{ resetNotice.join(', ') }}. Проверьте параметры перед печатью.
               </div>
 
-              <div v-if="settings && selectedPrinter" class="summary-line">
+              <div v-if="settings && selectedPrinter && selectedPrinterUsable" class="summary-line">
                 <span>Страниц к печати: <b>{{ selectedPages }}</b></span>
                 <span v-if="physicalSheets !== null">≈ листов: <b>{{ physicalSheets }}</b> (оценка)</span>
               </div>
 
               <PrintSettingsForm
-                v-if="settings && selectedPrinter"
+                v-if="settings && selectedPrinter && selectedPrinterUsable"
                 :capabilities="selectedPrinter.capabilities"
                 :model-value="settings"
                 :page-count="view.job.page_count"
@@ -455,7 +467,7 @@ onMounted(() => { void init() })
               <div v-else-if="!selectedPrinter" class="muted">Выберите опубликованный принтер, чтобы увидеть доступные настройки.</div>
 
               <div v-if="editable" class="actions">
-                <button type="button" class="btn secondary" :disabled="!dirty || busy || !selectedPrinter || formErrors.length > 0" @click="onSave">
+                <button type="button" class="btn secondary" :disabled="!dirty || busy || !selectedPrinter || !selectedPrinterUsable || formErrors.length > 0" @click="onSave">
                   Сохранить настройки
                 </button>
                 <button type="button" class="btn primary" :disabled="!canConfirm" @click="onConfirm">

@@ -89,7 +89,7 @@ func (c *Client) CallContext(ctx context.Context, method string, params any, out
 	}
 	conn, err := dial(c.Path, timeout)
 	if err != nil {
-		return fmt.Errorf("локальная служба печати недоступна: %w", err)
+		return fmt.Errorf("Локальная служба печати недоступна: %w", err)
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(deadline)
