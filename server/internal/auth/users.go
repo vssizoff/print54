@@ -91,12 +91,16 @@ func (s *Service) SyncTelegramUser(ctx context.Context, p TelegramProfile, now t
 			if e != nil {
 				return e
 			}
-			if !enabled || s.admins[p.ID] {
+			autoApproved := false
+			if s.admins[p.ID] {
 				status = contracts.UserApproved
+			} else if !enabled {
+				status = contracts.UserApproved
+				autoApproved = true
 			}
-			_, e = tx.Exec(ctx, `INSERT INTO users(telegram_id, username, first_name, last_name, status, created_at, updated_at, last_seen_at)
-				VALUES ($1,$2,$3,$4,$5,$6,$6,$6)`,
-				p.ID, nullStr(p.Username), nullStr(p.FirstName), nullStr(p.LastName), string(status), now)
+			_, e = tx.Exec(ctx, `INSERT INTO users(telegram_id, username, first_name, last_name, status, created_at, updated_at, last_seen_at, auto_approved)
+				VALUES ($1,$2,$3,$4,$5,$6,$6,$6,$7)`,
+				p.ID, nullStr(p.Username), nullStr(p.FirstName), nullStr(p.LastName), string(status), now, autoApproved)
 			if e != nil {
 				return e
 			}
@@ -163,7 +167,7 @@ func (s *Service) SetUserStatus(ctx context.Context, adminID, targetID int64, st
 	}
 	var u contracts.User
 	err := db.RunInTx(ctx, s.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE users SET status=$2, updated_at=$3 WHERE telegram_id=$1`, targetID, string(status), now)
+		tag, err := tx.Exec(ctx, `UPDATE users SET status=$2, auto_approved=FALSE, updated_at=$3 WHERE telegram_id=$1`, targetID, string(status), now)
 		if err != nil {
 			return err
 		}
@@ -176,15 +180,17 @@ func (s *Service) SetUserStatus(ctx context.Context, adminID, targetID int64, st
 	return u, err
 }
 
-// SetAuthorizationEnabled toggles auth; when disabled all pending users are
-// approved automatically. Blocked users are never unblocked.
-func (s *Service) SetAuthorizationEnabled(ctx context.Context, adminID int64, enabled bool, now time.Time) (int64, error) {
+// SetAuthorizationEnabled toggles auth. When disabled, all pending users are
+// approved automatically and marked as auto-approved. When enabled again,
+// users who were only auto-approved are returned to pending and must be
+// approved manually by an administrator. Blocked users are never unblocked
+// and manually approved users keep their access.
+func (s *Service) SetAuthorizationEnabled(ctx context.Context, adminID int64, enabled bool, now time.Time) (approved, revoked int64, err error) {
 	if err := s.requireAdmin(adminID); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	val, _ := json.Marshal(enabled)
-	var approved int64
-	err := db.RunInTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = db.RunInTx(ctx, s.pool, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO system_settings(key, value, updated_at, updated_by_admin_id)
 			VALUES ('authorization_enabled', $1::jsonb, $2, $3)
 			ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=EXCLUDED.updated_at, updated_by_admin_id=EXCLUDED.updated_by_admin_id`,
@@ -193,15 +199,21 @@ func (s *Service) SetAuthorizationEnabled(ctx context.Context, adminID int64, en
 			return err
 		}
 		if !enabled {
-			tag, err := tx.Exec(ctx, `UPDATE users SET status='approved', updated_at=$2 WHERE status='pending'`, now)
+			tag, err := tx.Exec(ctx, `UPDATE users SET status='approved', auto_approved=TRUE, updated_at=$1 WHERE status='pending'`, now)
 			if err != nil {
 				return err
 			}
 			approved = tag.RowsAffected()
+		} else {
+			tag, err := tx.Exec(ctx, `UPDATE users SET status='pending', auto_approved=FALSE, updated_at=$1 WHERE status='approved' AND auto_approved=TRUE`, now)
+			if err != nil {
+				return err
+			}
+			revoked = tag.RowsAffected()
 		}
 		return nil
 	})
-	return approved, err
+	return approved, revoked, err
 }
 
 // ListUsers returns users filtered by optional query (numeric ID or name/username).

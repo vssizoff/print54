@@ -87,7 +87,7 @@ func (b *Bot) handleCommand(ctx context.Context, msg *telegram.Message, user con
 			if strings.ToLower(args[0]) == "off" || args[0] == "0" || strings.ToLower(args[0]) == "выкл" {
 				on = false
 			}
-			approved, err := b.auth.SetAuthorizationEnabled(ctx, msg.From.ID, on, b.now().UTC())
+			approved, revoked, err := b.auth.SetAuthorizationEnabled(ctx, msg.From.ID, on, b.now().UTC())
 			if err != nil {
 				b.sendMessage(ctx, msg.Chat.ID, "Ошибка: "+err.Error(), nil)
 				return nil
@@ -96,6 +96,9 @@ func (b *Bot) handleCommand(ctx context.Context, msg *telegram.Message, user con
 			text := "Авторизация " + state + "."
 			if !on && approved > 0 {
 				text += fmt.Sprintf(" Автоматически одобрено ожидающих: %d.", approved)
+			}
+			if on && revoked > 0 {
+				text += fmt.Sprintf(" Возвращено в ожидание одобрения: %d.", revoked)
 			}
 			b.sendMessage(ctx, msg.Chat.ID, text, nil)
 			return nil
@@ -526,18 +529,21 @@ func (b *Bot) toggleAuth(ctx context.Context, cb *telegram.CallbackQuery, chatID
 		b.answerCallback(ctx, cb, "Ошибка")
 		return
 	}
-	approved, err := b.auth.SetAuthorizationEnabled(ctx, cb.From.ID, !enabled, b.now().UTC())
+	nowEnabled := !enabled
+	approved, revoked, err := b.auth.SetAuthorizationEnabled(ctx, cb.From.ID, nowEnabled, b.now().UTC())
 	if err != nil {
 		b.answerCallback(ctx, cb, "Ошибка: "+err.Error())
 		return
 	}
 	b.answerCallback(ctx, cb, "Авторизация изменена")
-	if !enabled && approved > 0 {
-		b.showAuthStatus(ctx, chatID, msgID, 0)
+	b.showAuthStatus(ctx, chatID, msgID, 0)
+	if !nowEnabled && approved > 0 {
 		b.sendMessage(ctx, chatID, fmt.Sprintf("Автоматически одобрено ожидающих пользователей: %d.", approved), nil)
 		return
 	}
-	b.showAuthStatus(ctx, chatID, msgID, 0)
+	if nowEnabled && revoked > 0 {
+		b.sendMessage(ctx, chatID, fmt.Sprintf("Возвращено в ожидание одобрения (не одобрены вручную): %d.", revoked), nil)
+	}
 }
 
 // --- rename state ---

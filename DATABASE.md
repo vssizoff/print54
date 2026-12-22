@@ -29,6 +29,7 @@
 | `created_at` | TIMESTAMPTZ | Первое появление |
 | `updated_at` | TIMESTAMPTZ | Последнее обновление |
 | `last_seen_at` | TIMESTAMPTZ NULL | Последнее взаимодействие |
+| `auto_approved` | BOOLEAN NOT NULL DEFAULT FALSE | `TRUE`, если доступ одобрен автоматически при выключенной авторизации; сбрасывается при ручном изменении статуса администратором |
 
 Индексы: `(status, created_at)`, `username` (неуникальный, при необходимости trigram).
 
